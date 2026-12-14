@@ -716,10 +716,10 @@ class PycdfLeapSecondLastUpdatedTest(unittest.TestCase):
         cdf = pycdfpp.load(os.path.join(RESOURCES, "thg_l2_mag_mek_00000000_v01.cdf"))
         self.assertEqual(pycdfpp.load(pycdfpp.save(cdf)).leap_second_last_updated, 20150701)
 
-    def test_a_set_date_round_trips(self):
+    def test_it_is_read_only(self):
         cdf = pycdfpp.CDF()
-        cdf.leap_second_last_updated = 20150701
-        self.assertEqual(pycdfpp.load(pycdfpp.save(cdf)).leap_second_last_updated, 20150701)
+        with self.assertRaises(AttributeError):
+            cdf.leap_second_last_updated = 20150701
 
 
 class PycdfChecksumTest(unittest.TestCase):

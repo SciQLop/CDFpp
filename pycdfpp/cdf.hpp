@@ -82,7 +82,8 @@ compression_level: int
 leap_second_last_updated: int
     date of the last leap second in the table the file was written with, as YYYYMMDD; new
     files get the date of pycdfpp's table, loaded files keep theirs; -1 for files older than
-    CDF 3.6, 0 for a file not based on a leap second table
+    CDF 3.6, 0 for a file not based on a leap second table; read-only: pycdfpp converts
+    TT2000 values with its own table
 
 Methods
 -------
@@ -138,7 +139,7 @@ void def_cdf_wrapper(T& mod)
         .def_property(
             "compression_level", [](const CDF& cdf) { return cdf.compression_level; },
             [](CDF& cdf, int32_t level) { cdf.compression_level = checked_gzip_level(level); })
-        .def_readwrite("leap_second_last_updated", &CDF::leap_second_last_updated)
+        .def_readonly("leap_second_last_updated", &CDF::leap_second_last_updated)
         .def("__repr__", __repr__<CDF>)
         .def(
             "__getitem__",
