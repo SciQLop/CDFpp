@@ -134,6 +134,7 @@ struct cdf_repr
     cdf_encoding encoding;
     cdf_checksum checksum;
     std::vector<std::string> declared_variable_attributes;
+    int32_t leap_second_last_updated;
     bool lazy;
     cdf_repr(std::size_t r_var_count, std::size_t z_var_count)
             : r_var_attributes(r_var_count), z_var_attributes(z_var_count)

@@ -81,7 +81,7 @@ namespace
         cdf.encoding = repr.encoding;
         cdf.checksum = repr.checksum;
         cdf.declared_variable_attributes = std::move(repr.declared_variable_attributes);
-        // cdf.leap_second_last_updated = repr.leap_second_last_updated;
+        cdf.leap_second_last_updated = repr.leap_second_last_updated;
         return cdf;
     }
 
@@ -106,6 +106,7 @@ namespace
         repr.compression_level = parsing_context.compression_level;
         repr.encoding = parsing_context.encoding();
         repr.checksum = checksum_of(parsing_context.cdr);
+        repr.leap_second_last_updated = parsing_context.gdr.LeapSecondLastUpdated;
         repr.lazy = lazy_load;
         if (!attribute::load_all<typename parsing_context_t::version_tag, iso_8859_1_to_utf8>(
                 parsing_context, repr))
