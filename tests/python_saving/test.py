@@ -701,6 +701,27 @@ def has_valid_md5(data: bytes):
     return hashlib.md5(data[:-16]).digest() == data[-16:]
 
 
+class PycdfLeapSecondLastUpdatedTest(unittest.TestCase):
+    def test_a_new_cdf_gets_the_library_date(self):
+        self.assertEqual(pycdfpp.CDF().leap_second_last_updated, 20170101)
+
+    def test_loading_keeps_the_file_date(self):
+        self.assertEqual(
+            pycdfpp.load(os.path.join(RESOURCES, "thg_l2_mag_mek_00000000_v01.cdf")).leap_second_last_updated,
+            20150701)
+        self.assertEqual(
+            pycdfpp.load(os.path.join(RESOURCES, "ac_h0_mfi_00000000_v01.cdf")).leap_second_last_updated, -1)
+
+    def test_a_loaded_date_round_trips(self):
+        cdf = pycdfpp.load(os.path.join(RESOURCES, "thg_l2_mag_mek_00000000_v01.cdf"))
+        self.assertEqual(pycdfpp.load(pycdfpp.save(cdf)).leap_second_last_updated, 20150701)
+
+    def test_a_set_date_round_trips(self):
+        cdf = pycdfpp.CDF()
+        cdf.leap_second_last_updated = 20150701
+        self.assertEqual(pycdfpp.load(pycdfpp.save(cdf)).leap_second_last_updated, 20150701)
+
+
 class PycdfChecksumTest(unittest.TestCase):
     MD5 = pycdfpp.Checksum.md5_checksum
 

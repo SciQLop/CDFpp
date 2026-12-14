@@ -249,6 +249,44 @@ SCENARIO("Reserved fields are saved as their spec-mandated sentinel value", "[CD
     }
 }
 
+SCENARIO("The GDR leap second date round-trips through load and save", "[CDF]")
+{
+    GIVEN("files whose leap second date isn't the library's")
+    {
+        THEN("loading keeps the date each file stores")
+        {
+            const auto thg = cdf::io::load(std::string(DATA_PATH) + "/thg_l2_mag_mek_00000000_v01.cdf");
+            const auto pre_3_6 = cdf::io::load(std::string(DATA_PATH) + "/ac_h0_mfi_00000000_v01.cdf");
+            REQUIRE(thg != std::nullopt);
+            REQUIRE(pre_3_6 != std::nullopt);
+            REQUIRE(thg->leap_second_last_updated == 20150701);
+            REQUIRE(pre_3_6->leap_second_last_updated == -1);
+        }
+    }
+    GIVEN("a new CDF")
+    {
+        CDF cdf_obj;
+        THEN("it gets the date of the library's leap second table")
+        {
+            REQUIRE(cdf_obj.leap_second_last_updated == cdf::chrono::leap_seconds::last_updated);
+        }
+        WHEN("its date is changed and it is saved")
+        {
+            cdf_obj.leap_second_last_updated = 20150701;
+            auto saved = cdf::io::save(cdf_obj);
+            std::vector<char> buffer(std::cbegin(saved), std::cend(saved));
+            THEN("the GDR stores that date and loading gives it back")
+            {
+                const auto gdr_offset = read_be<int64_t>(buffer, 8 + 12);
+                REQUIRE(read_be<int32_t>(buffer, gdr_offset + 76) == 20150701);
+                const auto reloaded = cdf::io::load(buffer, true, false);
+                REQUIRE(reloaded != std::nullopt);
+                REQUIRE(reloaded->leap_second_last_updated == 20150701);
+            }
+        }
+    }
+}
+
 SCENARIO("RLE-compressed CDFs carry a spec-conformant Compression Parameters Record",
     "[CDF]")
 {
