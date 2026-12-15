@@ -545,6 +545,7 @@ Optional arguments follow: majority, whether it is NRV, and its compression.
             cdf_majority::row, true };
         add_variable(file, "B_GSE_labels", std::move(labels));
 
+        // io::save(file, "my_mission.cdf", true) only returns once the file is on the disk.
         if (!io::save(file, "my_mission.cdf"))
         {
             std::cerr << "Could not write my_mission.cdf\n";

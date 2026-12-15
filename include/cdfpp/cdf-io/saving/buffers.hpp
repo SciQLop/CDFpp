@@ -25,10 +25,12 @@
 ----------------------------------------------------------------------------*/
 #pragma once
 
+#include "./disk-sync.hpp"
+#include <algorithm>
 #include <cpp_utils/io/sequential_writer.hpp>
 #include <filesystem>
 #include <fstream>
-#if defined(__APPLE__)
+#if !defined(_WIN32)
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
@@ -98,25 +100,34 @@ struct file_writer
         return written && !ec;
     }
 };
-#else
-// macOS: straight write() calls, not std::fstream. Apple's libc++ passes big writes through its
-// small stdio buffer: 27 MB took 28 ms instead of 8 on an M2. libstdc++ sends them to the kernel
-// at once, so Linux keeps the std::fstream version above.
-struct file_writer
+#endif
+
+#if !defined(_WIN32)
+// Straight write() calls on a file descriptor, which fsync needs. Also the default writer on
+// macOS: Apple's libc++ passes big writes through its small stdio buffer, 27 MB took 28 ms
+// instead of 8 on an M2. libstdc++ sends them to the kernel at once, so Linux keeps the
+// std::fstream version above.
+// With force_sync, finish() only returns once the file and its name are on the disk.
+struct fd_writer
 {
+    std::filesystem::path path;
+    bool force_sync = false;
     int fd = -1;
     bool failed = false;
     std::size_t global_offset = 0;
+    std::size_t writeback_offset = 0;
 
-    explicit file_writer(const std::string& fname)
-            : fd { ::open(fname.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666) }
+    explicit fd_writer(const std::string& fname, bool force_sync = false)
+            : path { fname }
+            , force_sync { force_sync }
+            , fd { ::open(fname.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666) }
     {
     }
 
-    file_writer(const file_writer&) = delete;
-    file_writer& operator=(const file_writer&) = delete;
+    fd_writer(const fd_writer&) = delete;
+    fd_writer& operator=(const fd_writer&) = delete;
 
-    ~file_writer()
+    ~fd_writer()
     {
         if (fd != -1)
             ::close(fd);
@@ -125,6 +136,23 @@ struct file_writer
     [[nodiscard]] bool is_open() const noexcept { return fd != -1; }
 
     std::size_t write(const char* data_ptr, std::size_t count)
+    {
+        if (!force_sync)
+            write_all(data_ptr, count);
+        else
+            write_in_steps(data_ptr, count);
+        return global_offset;
+    }
+
+    std::size_t fill(const char v, std::size_t count)
+    {
+        std::vector<char> values(count, v);
+        return write(values.data(), count);
+    }
+
+    [[nodiscard]] std::size_t offset() const noexcept { return global_offset; }
+
+    void write_all(const char* data_ptr, std::size_t count)
     {
         global_offset += count;
         while (count != 0 && !failed)
@@ -138,29 +166,61 @@ struct file_writer
             data_ptr += written;
             count -= static_cast<std::size_t>(written);
         }
-        return global_offset;
     }
 
-    std::size_t fill(const char v, std::size_t count)
+    // Big values come as one write: cut at each step, so the disk starts on the first steps
+    // while the next ones are copied to the OS cache.
+    void write_in_steps(const char* data_ptr, std::size_t count)
     {
-        std::vector<char> values(count, v);
-        return write(values.data(), count);
+        while (count != 0)
+        {
+            const auto chunk
+                = std::min(count, disk_sync::writeback_step - (global_offset - writeback_offset));
+            write_all(data_ptr, chunk);
+            data_ptr += chunk;
+            count -= chunk;
+            if (global_offset - writeback_offset == disk_sync::writeback_step)
+            {
+                disk_sync::start_writeback(fd, writeback_offset, disk_sync::writeback_step);
+                writeback_offset = global_offset;
+            }
+        }
     }
-
-    [[nodiscard]] std::size_t offset() const noexcept { return global_offset; }
 
     // Cuts the bytes an older, bigger file left and closes the file; false if anything failed.
     [[nodiscard]] bool finish()
     {
         if (!failed && ::lseek(fd, 0, SEEK_END) > static_cast<off_t>(global_offset))
             failed = ::ftruncate(fd, static_cast<off_t>(global_offset)) != 0;
+        if (force_sync && !failed)
+            failed = !disk_sync::flush_fd(fd);
         failed |= ::close(fd) != 0;
         fd = -1;
+        if (force_sync && !failed)
+            failed = !disk_sync::flush_parent_directory(path);
         return !failed;
     }
 };
+
+struct synced_file_writer : fd_writer
+{
+    explicit synced_file_writer(const std::string& fname) : fd_writer { fname, true } { }
+};
+#else
+// Windows has no directory to flush: NTFS journals the file's name with its metadata.
+struct synced_file_writer : file_writer
+{
+    using file_writer::file_writer;
+
+    [[nodiscard]] bool finish() { return file_writer::finish() && disk_sync::flush_file(path); }
+};
+#endif
+
+#if defined(__APPLE__)
+using file_writer = fd_writer;
 #endif
 
 static_assert(cpp_utils::io::sequential_writer<file_writer>);
+static_assert(cpp_utils::io::sequential_writer<synced_file_writer>);
 
 }

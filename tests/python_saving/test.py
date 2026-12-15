@@ -797,6 +797,33 @@ class PycdfChecksumTest(unittest.TestCase):
         self.assertEqual(pycdfpp.load(saved).checksum, pycdfpp.Checksum.no_checksum)
 
 
+class PycdfForceSyncTest(unittest.TestCase):
+    def test_a_synced_save_writes_the_same_file_as_a_plain_one(self):
+        big = pycdfpp.CDF()
+        big.add_variable("values", np.cos(np.arange(2_500_000) * 0.1))  # 20 MB, past the 8 MB step
+        tiny = make_cdf()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "synced.cdf")
+            for cdf in (big, tiny):  # tiny over big: the end of the bigger file is cut
+                self.assertTrue(pycdfpp.save(cdf, path, force_sync=True))
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), bytes(pycdfpp.save(cdf)))
+
+    def test_a_synced_save_that_fails_raises(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(OSError):
+                pycdfpp.save(make_cdf(), os.path.join(folder, "missing", "out.cdf"), force_sync=True)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/dev/full is Linux only")
+    def test_a_full_disk_raises(self):
+        with self.assertRaises(OSError):
+            pycdfpp.save(make_cdf(), "/dev/full", force_sync=True)
+
+    def test_force_sync_needs_a_file(self):
+        with self.assertRaises(ValueError):
+            pycdfpp.save(make_cdf(), force_sync=True)
+
+
 def declared_variable_attributes(data: bytes):
     """Variable attribute names in their number order, as NASA's tools list them."""
     with tempfile.TemporaryDirectory() as folder:

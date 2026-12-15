@@ -371,24 +371,33 @@ Greenbelt, Maryland 20771 USA
     }
 
 
+    template <typename writer_t>
+    [[nodiscard]] bool write_file(saving_context& svg_ctx, writer_t&& writer)
+    {
+        if (!writer.is_open())
+            return false;
+        write_records(svg_ctx, writer);
+        return writer.finish();
+    }
+
 } // namespace
 
 
 // Every value is read and every record built before the file is opened: saving overwrites it,
 // and a lazily loaded CDF may still be reading its values from that very file. Writing needs
 // all values anyway, so this doesn't raise peak memory.
-// Returns false when the file can't be opened or written; throws std::invalid_argument, before
-// opening it, when an attribute name is both global and variable (see check_attribute_scopes).
-[[nodiscard]] inline bool save(const CDF& cdf, const std::string& path)
+// With force_sync, it only returns once the file is on the disk, not only in the OS cache: a
+// crash or a power cut right after can't lose it. Slower, so off by default.
+// Returns false when the file can't be opened, written or synced; throws std::invalid_argument,
+// before opening it, when an attribute name is both global and variable (see
+// check_attribute_scopes).
+[[nodiscard]] inline bool save(const CDF& cdf, const std::string& path, bool force_sync = false)
 {
     for (const auto& [_, variable] : cdf.variables)
         variable.load_values();
     auto svg_ctx = saving::build_records(cdf);
-    buffers::file_writer writer { path };
-    if (!writer.is_open())
-        return false;
-    saving::write_records(svg_ctx, writer);
-    return writer.finish();
+    return force_sync ? saving::write_file(svg_ctx, buffers::synced_file_writer { path })
+                      : saving::write_file(svg_ctx, buffers::file_writer { path });
 }
 
 [[nodiscard]] inline no_init_vector<char> save(const CDF& cdf)

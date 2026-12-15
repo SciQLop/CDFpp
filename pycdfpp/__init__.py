@@ -940,7 +940,7 @@ def _warn_if_experimental_compression(cdf: CDF):
                       ExperimentalCompressionWarning, stacklevel=3)
 
 
-def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None):
+def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None, force_sync: bool = False):
     """
     Save a CDF to a file, or to memory.
 
@@ -953,6 +953,10 @@ def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None):
         The CDF to save.
     fname : str or os.PathLike, optional
         Destination file name. When omitted, the CDF is serialized in memory.
+    force_sync : bool, optional
+        Only return once the file is on the disk. By default, ``save`` returns once the file is
+        in the OS cache, and the OS writes it to the disk a few seconds later: a crash or a power
+        cut in between loses it. Slower, so off by default.
 
     Returns
     -------
@@ -965,7 +969,9 @@ def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None):
     Raises
     ------
     OSError
-        When the file can't be written.
+        When the file can't be written, or with force_sync, can't be flushed to the disk.
+    ValueError
+        When force_sync is set without a file name.
 
     Warns
     -----
@@ -974,9 +980,11 @@ def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None):
     """
     _warn_if_experimental_compression(cdf)
     if fname is None:
+        if force_sync:
+            raise ValueError("force_sync needs a file name: there is no disk to sync in memory")
         return _pycdfpp.save(cdf)
     path = os.fspath(fname)
-    if not _pycdfpp.save(cdf, path):
+    if not _pycdfpp.save(cdf, path, force_sync):
         raise OSError(f"could not write the CDF file '{path}'")
     return True
 
