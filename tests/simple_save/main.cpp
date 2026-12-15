@@ -16,6 +16,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 
 #include "cdfpp/attribute.hpp"
@@ -490,6 +492,39 @@ SCENARIO("A variable without values has a record size", "[CDF]")
     const auto reloaded = cdf::io::load(saved.data(), std::size(saved));
     REQUIRE(reloaded != std::nullopt);
     REQUIRE(reloaded->variables.count("empty") == 1);
+}
+
+SCENARIO("A synced save writes the same file as a plain one", "[CDF]")
+{
+    const auto path = std::filesystem::temp_directory_path() / "cdfpp_synced_save.cdf";
+    // 20 MB: past the 8 MB step at which writeback is started while writing.
+    CDF big;
+    big.variables.emplace("var",
+        Variable { "var", 0, data_t { cos_gen<double> { 0.1 }(2'500'000), CDF_Types::CDF_DOUBLE },
+            { 2'500'000 } });
+    CDF tiny;
+    tiny.variables.emplace(
+        "var", Variable { "var", 0, data_t { ones<double> {}(10), CDF_Types::CDF_DOUBLE }, { 10 } });
+    for (const auto* cdf : { &big, &tiny })
+    {
+        REQUIRE(cdf::io::save(*cdf, path.string(), true));
+        const auto expected = cdf::io::save(*cdf);
+        std::ifstream file { path, std::ios::binary };
+        const std::vector<char> written { std::istreambuf_iterator<char> { file }, {} };
+        REQUIRE(std::equal(
+            std::begin(written), std::end(written), std::begin(expected), std::end(expected)));
+    }
+    std::filesystem::remove(path);
+}
+
+SCENARIO("A synced save to a path that can't be written reports a failure", "[CDF]")
+{
+    const auto path = std::filesystem::temp_directory_path() / "cdfpp_missing_dir" / "out.cdf";
+    REQUIRE_FALSE(cdf::io::save(CDF {}, path.string(), true));
+#if defined(__linux__)
+    // Every write to /dev/full fails with ENOSPC, the way a full disk does.
+    REQUIRE_FALSE(cdf::io::save(CDF {}, "/dev/full", true));
+#endif
 }
 
 SCENARIO("Saving to memory allocates the file once and at its size", "[CDF]")

@@ -439,6 +439,21 @@ To a file
 
     pycdfpp.save(cdf, "my_mission.cdf")      # raises OSError if the file can't be written
 
+Forcing the file to the disk
+----------------------------
+
+``save`` returns once the file is in the OS cache. The OS writes it to the disk a few seconds
+later: a crash or a power cut in between loses the file. With ``force_sync=True``, ``save`` only
+returns once the file is on the disk:
+
+.. code-block:: python
+
+    pycdfpp.save(cdf, "my_mission.cdf", force_sync=True)
+
+It is slower, so it is off by default. On a btrfs NVMe disk, 800 MB took 215 ms instead of
+92 ms. Calling ``os.fsync`` after a plain ``save`` took 252 ms: on Linux, ``force_sync`` starts
+writing to the disk while the rest of the file is still being saved.
+
 To memory
 ---------
 

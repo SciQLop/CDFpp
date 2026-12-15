@@ -357,12 +357,12 @@ void def_cdf_saving_functions(T& mod)
 
     mod.def(
         "save",
-        [](const CDF& cdf, const char* fname)
+        [](const CDF& cdf, const char* fname, bool force_sync)
         {
             py::gil_scoped_release release;
-            return io::save(cdf, std::string { fname });
+            return io::save(cdf, std::string { fname }, force_sync);
         },
-        py::arg("cdf"), py::arg("fname"));
+        py::arg("cdf"), py::arg("fname"), py::arg("force_sync") = false);
 
 
     py::class_<cdf_bytes>(mod, "_cdf_bytes", py::buffer_protocol())
