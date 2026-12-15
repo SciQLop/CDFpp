@@ -82,7 +82,7 @@ struct file_writer
 
     std::size_t fill(const char v, std::size_t count)
     {
-        std::vector<char> values(count, v);
+        std::vector values(count, v);
         return write(values.data(), count);
     }
 
@@ -146,7 +146,7 @@ struct fd_writer
 
     std::size_t fill(const char v, std::size_t count)
     {
-        std::vector<char> values(count, v);
+        std::vector values(count, v);
         return write(values.data(), count);
     }
 

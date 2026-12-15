@@ -810,18 +810,22 @@ class PycdfForceSyncTest(unittest.TestCase):
                     self.assertEqual(f.read(), bytes(pycdfpp.save(cdf)))
 
     def test_a_synced_save_that_fails_raises(self):
+        cdf = make_cdf()
         with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "missing", "out.cdf")
             with self.assertRaises(OSError):
-                pycdfpp.save(make_cdf(), os.path.join(folder, "missing", "out.cdf"), force_sync=True)
+                pycdfpp.save(cdf, path, force_sync=True)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "/dev/full is Linux only")
     def test_a_full_disk_raises(self):
+        cdf = make_cdf()
         with self.assertRaises(OSError):
-            pycdfpp.save(make_cdf(), "/dev/full", force_sync=True)
+            pycdfpp.save(cdf, "/dev/full", force_sync=True)
 
     def test_force_sync_needs_a_file(self):
+        cdf = make_cdf()
         with self.assertRaises(ValueError):
-            pycdfpp.save(make_cdf(), force_sync=True)
+            pycdfpp.save(cdf, force_sync=True)
 
 
 def declared_variable_attributes(data: bytes):
