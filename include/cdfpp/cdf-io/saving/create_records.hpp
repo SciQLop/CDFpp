@@ -262,8 +262,10 @@ namespace saving
 
     inline std::size_t record_size_of(const Variable& variable)
     {
-        return std::max(std::size_t { 1 },
-                   flat_size(std::cbegin(variable.shape()) + 1, std::cend(variable.shape())))
+        const auto& shape = variable.shape();
+        if (std::size(shape) < 2)
+            return cdf_type_size(variable.type());
+        return std::max(std::size_t { 1 }, flat_size(std::cbegin(shape) + 1, std::cend(shape)))
             * cdf_type_size(variable.type());
     }
 

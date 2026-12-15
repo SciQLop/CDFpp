@@ -478,6 +478,20 @@ SCENARIO("Saving over a bigger file leaves none of its bytes", "[CDF]")
     std::filesystem::remove(path);
 }
 
+SCENARIO("A variable without values has a record size", "[CDF]")
+{
+    // As pycdfpp's add_variable("empty") makes it: its shape is empty, and the record size used
+    // to be read past its end.
+    const Variable empty { "empty", 0, data_t {}, {} };
+    REQUIRE(cdf::io::saving::record_size_of(empty) == cdf_type_size(empty.type()));
+    CDF cdf_obj;
+    cdf_obj.variables.emplace("empty", empty);
+    const auto saved = cdf::io::save(cdf_obj);
+    const auto reloaded = cdf::io::load(saved.data(), std::size(saved));
+    REQUIRE(reloaded != std::nullopt);
+    REQUIRE(reloaded->variables.count("empty") == 1);
+}
+
 SCENARIO("Saving to memory allocates the file once and at its size", "[CDF]")
 {
     // A lot of metadata for little data: a size estimated from the values falls short.
