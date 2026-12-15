@@ -376,6 +376,9 @@ namespace
     inline std::vector<char> to_file_byte_order(
         std::vector<char> value, CDF_Types type, cdf_encoding encoding)
     {
+        // A typeless variable has an empty pad value, and memcpy must not get its null pointer.
+        if (value.empty())
+            return value;
         data_t data = new_data_container(std::size(value), type);
         std::memcpy(data.bytes_ptr(), value.data(), std::size(value));
         data = load_values<false>(std::move(data), encoding);
