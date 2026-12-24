@@ -225,8 +225,10 @@ Old files and special characters
 --------------------------------
 
 CDF files older than version 3.8 could not store UTF-8 text. Some contain Latin-1
-characters instead, like ``°`` or ``µ``. By default, ``pycdfpp`` converts them to UTF-8
-so they display correctly. Pass ``iso_8859_1_to_utf8=False`` to keep the raw bytes.
+characters instead, like ``°`` or ``µ``. By default, ``pycdfpp`` converts the ones in
+attributes to UTF-8 so they display correctly. Pass ``iso_8859_1_to_utf8=False`` to keep
+the raw bytes. The values of text variables are never converted: ``.values`` gives the
+bytes of the file.
 
 Exploring a file
 ================
