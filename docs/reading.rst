@@ -227,8 +227,8 @@ Old files and special characters
 CDF files older than version 3.8 could not store UTF-8 text. Some contain Latin-1
 characters instead, like ``°`` or ``µ``. By default, ``pycdfpp`` converts the ones in
 attributes to UTF-8 so they display correctly. Pass ``iso_8859_1_to_utf8=False`` to keep
-the raw bytes. The values of text variables are never converted: ``.values`` gives the
-bytes of the file.
+the raw bytes. For text variables, ``.values`` always gives the bytes of the file, and
+``.values_encoded`` the converted strings.
 
 Exploring a file
 ================
@@ -315,6 +315,8 @@ strings:
 
     cdf["label_BGSE"].values           # [[b'Bx GSE' b'By GSE' b'Bz GSE']]
     cdf["label_BGSE"].values_encoded   # [['Bx GSE' 'By GSE' 'Bz GSE']]
+
+Strings that aren't valid UTF-8 are read as Latin-1.
 
 Time
 ----

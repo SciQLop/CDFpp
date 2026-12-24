@@ -728,6 +728,28 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
                 self.assertEqual(var.shape, np.shape(values) + (2,))
                 self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
 
+    def test_encoded_values_are_utf8_or_else_latin1(self):
+        expected = {
+            "not text": ["\xf0\xf0", "ab"],
+            "latin-1": ["\xb0C", "nT"],
+            "utf-8 and latin-1": ["\xe9", "\xe9a"],
+            "utf-8": ["\xe9", "ab"],
+            "several dimensions": [["\xf0\xf0", "ab"], ["cd", "\xb5T"]],
+        }
+        for (label, values), data_type, options in itertools.product(
+                self.VALUES.items(), self.TEXT_TYPES, self.LOADS):
+            with self.subTest(label, data_type=data_type, **options):
+                var = pycdfpp.load(self.saved(values, data_type), **options)["x"]
+                self.assertEqual(var.values_encoded.tolist(), expected[label])
+                self.assertEqual(var.values_encoded.dtype.kind, "U")
+
+    def test_encoded_values_drop_the_nul_padding(self):
+        for longest in (b"\xb0C", b"nT"):
+            with self.subTest(longest=longest):
+                cdf = pycdfpp.CDF()
+                cdf.add_variable("x", np.array([b"a", longest]))
+                self.assertEqual(cdf["x"].values_encoded.tolist(), ["a", longest.decode("latin-1")])
+
     def test_an_untouched_pad_value_is_saved_byte_for_byte(self):
         for data_type, options in itertools.product(self.TEXT_TYPES, self.LOADS):
             with self.subTest(data_type=data_type, **options):

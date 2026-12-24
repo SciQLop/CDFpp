@@ -12,6 +12,8 @@ Unreleased
   which adds bytes, so they no longer matched the variable's shape: reading them raised, and
   with ``lazy_load=False`` the whole file failed to load. ``.values`` now gives the bytes of
   the file. Attributes are still converted.
+* ``Variable.values_encoded`` reads strings that aren't valid UTF-8 as Latin-1, instead of
+  raising ``UnicodeDecodeError``.
 * ``Variable.pad_value`` returns ``bytes`` for text that isn't valid UTF-8, instead of raising
   ``UnicodeDecodeError``. Set on another variable, they are saved unchanged.
 * Text set in a ``CDF_UCHAR`` attribute or pad value can be read back before the file is saved.
