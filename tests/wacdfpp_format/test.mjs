@@ -37,6 +37,9 @@ check("decodeChars total", decodeChars(twoRec, [5]).total === 2);
 check("decodeChars max clamp", decodeChars(twoRec, [5], 1).strings.length === 1);
 const padded = new Uint8Array([72, 101, 0, 0, 0, 87, 0, 0, 0, 0]); // "He","W" null-padded
 check("decodeChars strips null padding", eq(decodeChars(padded, [5]).strings, ["He", "W"]));
+const mixed = new Uint8Array([0xb0, 0x43, 0x6e, 0x54, 0xc3, 0xa9]); // "°C" in Latin-1, "nT", "é" in UTF-8
+check("decodeChars reads what isn't UTF-8 as Latin-1",
+    eq(decodeChars(mixed, [2]).strings, ["\u00b0C", "nT", "\u00e9"]));
 
 // previewability gate: high-rank / oversized variables skip the value table
 check("MAX_PREVIEW_DIMENSIONS is 2", MAX_PREVIEW_DIMENSIONS === 2);

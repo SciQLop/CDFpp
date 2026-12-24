@@ -44,21 +44,29 @@ export function chunkRecords(arr, recLen) {
     return out;
 }
 
+// UTF-8, or else Latin-1. Not TextDecoder("latin1"): it reads 0x80-0x9f as windows-1252.
+export function decodeText(bytes) {
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+        return Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+    }
+}
+
 // Decode a CDF_CHAR/UCHAR byte buffer into one string per record (last shape dim
 // is the fixed string length). Only the first `max` records are decoded; `total`
 // reports the full record count.
 export function decodeChars(bytes, shape, max) {
-    const dec = new TextDecoder("utf-8", { fatal: false });
     const strLen = shape.length ? shape[shape.length - 1] : 0;
     if (strLen > 0 && bytes.length >= strLen && bytes.length % strLen === 0) {
         const total = bytes.length / strLen;
         const n = Math.min(max ?? total, total);
         const strings = [];
         for (let i = 0; i < n; i++)
-            strings.push(stripPadding(dec.decode(bytes.subarray(i * strLen, (i + 1) * strLen))));
+            strings.push(stripPadding(decodeText(bytes.subarray(i * strLen, (i + 1) * strLen))));
         return { strings, total };
     }
-    return { strings: [stripPadding(dec.decode(bytes))], total: 1 };
+    return { strings: [stripPadding(decodeText(bytes))], total: 1 };
 }
 
 export function esc(s) {
