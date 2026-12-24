@@ -710,7 +710,8 @@ def _patch_pad_value():
     Variable.pad_value = property(_get_pad_value, _set_pad_value, doc="""The value readers give
         the records the file doesn't store (see sparse_records), or None when the file declares
         none. It reads and is set like the value of an attribute of the variable's type, FILLVAL
-        for instance. Set it to None to remove it.""")
+        for instance. Text that isn't valid UTF-8 reads as bytes, which can be set back
+        unchanged. Set it to None to remove it.""")
 
 
 _patch_pad_value()

@@ -189,6 +189,20 @@ auto visit(string_or_buffer_t& data, Ts... lambdas)
     return {};
 }
 
+[[nodiscard]] inline bool is_text(CDF_Types type)
+{
+    return type == CDF_Types::CDF_CHAR or type == CDF_Types::CDF_UCHAR;
+}
+
+// bytes rather than a Latin-1 str for text that isn't UTF-8: set back, that str would be written
+// as UTF-8, which is longer than the pad value.
+[[nodiscard]] inline py::object to_py_pad_value(const cdf::data_t& pad)
+{
+    if (is_text(pad.type()) and not cdf::is_valid_utf8(pad.bytes_ptr(), pad.bytes()))
+        return py::bytes(pad.bytes_ptr(), pad.bytes());
+    return py::cast(to_py_cdf_data(pad));
+}
+
 template <CDF_Types data_type>
 [[nodiscard]] data_t text_to_data_t(const std::string& text)
 {
