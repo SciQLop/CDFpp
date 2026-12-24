@@ -31,6 +31,7 @@
 #include "cdfpp/cdf-helpers.hpp"
 #include "cdfpp/variable.hpp"
 #include "./file-layout.hpp"
+#include <list>
 #include <cpp_utils/serde/serde.hpp>
 #include <algorithm>
 #include <optional>
@@ -150,6 +151,10 @@ struct saving_context
     std::optional<record_wrapper<cdf_CCR_t<v3x_tag>>> ccr;
     std::optional<record_wrapper<cdf_CPR_t<v3x_tag>>> cpr;
     cdf_body body;
+    // Lists, since `body` points to their items.
+    std::list<Attribute> utf8_attributes;
+    std::list<VariableAttribute> utf8_variable_attributes;
+    std::list<Variable> utf8_variables;
 };
 
 template <typename T>

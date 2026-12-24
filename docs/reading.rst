@@ -224,11 +224,15 @@ example):
 Old files and special characters
 --------------------------------
 
-CDF files older than version 3.8 could not store UTF-8 text. Some contain Latin-1
-characters instead, like ``°`` or ``µ``. By default, ``pycdfpp`` converts the ones in
-attributes to UTF-8 so they display correctly. Pass ``iso_8859_1_to_utf8=False`` to keep
-the raw bytes. For text variables, ``.values`` always gives the bytes of the file, and
-``.values_encoded`` the converted strings.
+CDF text must be UTF-8. Some files break this rule and contain Latin-1 characters instead,
+like ``°`` or ``µ``. It is too late to fix them, so ``pycdfpp`` reads them anyway:
+
+* Attributes are converted to UTF-8 when the file is loaded. Pass
+  ``iso_8859_1_to_utf8=False`` to turn this off.
+* For text variables, ``.values_encoded`` gives the right strings, and ``.values`` the bytes
+  of the file.
+
+``pycdfpp`` never writes Latin-1: see :ref:`text-is-utf8`.
 
 Exploring a file
 ================
@@ -316,7 +320,7 @@ strings:
     cdf["label_BGSE"].values           # [[b'Bx GSE' b'By GSE' b'Bz GSE']]
     cdf["label_BGSE"].values_encoded   # [['Bx GSE' 'By GSE' 'Bz GSE']]
 
-Strings that aren't valid UTF-8 are read as Latin-1.
+Strings that break the CDF rule and aren't valid UTF-8 are read as Latin-1.
 
 Time
 ----

@@ -9,6 +9,7 @@ import tempfile
 import hashlib
 import itertools
 import shutil
+import subprocess
 import numpy as np
 import math
 import unittest
@@ -698,6 +699,11 @@ class PycdfEncodingTest(unittest.TestCase):
                 cdf.encoding = getattr(pycdfpp.Encoding, name)
 
 
+def open_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
     D = pycdfpp.DataType
     TEXT_TYPES = (D.CDF_CHAR, D.CDF_UCHAR)
@@ -712,21 +718,129 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
     }
 
     def saved(self, values, data_type, **kwargs):
+        """A file holding these bytes, like the old ones that ignore the CDF rule: saving writes UTF-8
+        only, so ASCII is saved first, then replaced. RLE leaves it readable: it only packs zeros."""
+        text = np.array(values)
+        placeholder = bytes(itertools.islice(itertools.cycle(b"QZXJKVWY"), text.nbytes))
         cdf = pycdfpp.CDF()
-        cdf.add_variable("x", np.array(values), data_type, **kwargs)
-        return bytes(pycdfpp.save(cdf))
+        cdf.add_variable("x", np.frombuffer(placeholder, text.dtype).reshape(text.shape), data_type, **kwargs)
+        data = bytes(pycdfpp.save(cdf))
+        self.assertEqual(data.count(placeholder), 1)
+        return data.replace(placeholder, text.tobytes())
 
-    def test_values_are_read_and_saved_byte_for_byte(self):
+    def saved_with_warning(self, cdf, *names):
+        with self.assertWarns(pycdfpp.NotUtf8Warning) as caught:
+            data = bytes(pycdfpp.save(cdf))
+        for name in names:
+            self.assertIn(name, str(caught.warning))
+        return data
+
+    def saved_silently(self, cdf):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            return bytes(pycdfpp.save(cdf))
+
+    def test_values_are_the_bytes_of_the_file(self):
         for (label, values), data_type, compression, options in itertools.product(
                 self.VALUES.items(), self.TEXT_TYPES,
+                (pycdfpp.CompressionType.no_compression, pycdfpp.CompressionType.rle_compression),
+                self.LOADS):
+            with self.subTest(label, data_type=data_type, compression=compression, **options):
+                var = pycdfpp.load(self.saved(values, data_type, compression=compression), **options)["x"]
+                self.assertEqual(var.values.tolist(), values)
+                self.assertEqual(var.shape, np.shape(values) + (2,))
+
+    def test_values_are_saved_as_utf8_with_a_warning(self):
+        widths = {"not text": 4, "latin-1": 3, "utf-8 and latin-1": 3, "several dimensions": 4}
+        for (label, width), data_type, compression, options in itertools.product(
+                widths.items(), self.TEXT_TYPES,
                 (pycdfpp.CompressionType.no_compression, pycdfpp.CompressionType.gzip_compression),
                 self.LOADS):
             with self.subTest(label, data_type=data_type, compression=compression, **options):
-                data = self.saved(values, data_type, compression=compression)
+                cdf = pycdfpp.load(self.saved(self.VALUES[label], data_type), **options)
+                cdf["x"].compression = compression
+                data = self.saved_with_warning(cdf, "variable 'x'")
+                self.assertEqual(cdf["x"].values.tolist(), self.VALUES[label])
                 var = pycdfpp.load(data, **options)["x"]
-                self.assertEqual(var.values.tolist(), values)
-                self.assertEqual(var.shape, np.shape(values) + (2,))
-                self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
+                self.assertEqual(var.shape, np.shape(self.VALUES[label]) + (width,))
+                self.assertEqual(np.char.decode(var.values, "utf-8").tolist(), cdf["x"].values_encoded.tolist())
+                self.assertEqual(self.saved_silently(pycdfpp.load(data, **options)), data)
+
+    def test_utf8_text_is_saved_unchanged_and_silently(self):
+        for data_type, options in itertools.product(self.TEXT_TYPES, self.LOADS):
+            with self.subTest(data_type=data_type, **options):
+                data = self.saved(self.VALUES["utf-8"], data_type)
+                self.assertEqual(self.saved_silently(pycdfpp.load(data, **options)), data)
+
+    def test_strings_only_get_longer_when_their_padding_has_no_room(self):
+        for padding in (b" ", b"\0"):
+            with self.subTest(padding=padding):
+                cdf = pycdfpp.CDF()
+                text = np.frombuffer(b"\xb0C" + 2 * padding + b"nT" + 2 * padding, "S4")
+                cdf.add_variable("x", text)
+                var = pycdfpp.load(self.saved_with_warning(cdf))["x"]
+                self.assertEqual(var.shape, (2, 4))
+                self.assertEqual(var.values.tobytes(), "\xb0C".encode() + padding + b"nT" + 2 * padding)
+
+    def test_attributes_are_saved_as_utf8_with_a_warning(self):
+        for data_type in self.TEXT_TYPES:
+            with self.subTest(data_type=data_type):
+                cdf = pycdfpp.CDF()
+                text = "\xb0C".encode("latin-1")
+                cdf.add_attribute("global", ["fine", text], [data_type, data_type])
+                cdf.add_variable("x", np.arange(3.)).add_attribute("own", text, data_type)
+                data = self.saved_with_warning(cdf, "global attribute 'global'", "attribute 'own' of variable 'x'")
+                reloaded = pycdfpp.load(data, iso_8859_1_to_utf8=False)
+                self.assertEqual(list(reloaded.attributes["global"]), ["fine", "\xb0C"])
+                self.assertEqual(reloaded["x"].attributes["own"].value, "\xb0C")
+                self.assertEqual(self.saved_silently(reloaded), data)
+
+    def test_the_warning_as_an_error_leaves_the_file_alone(self):
+        with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings():
+            warnings.simplefilter("error", pycdfpp.NotUtf8Warning)
+            path = os.path.join(folder, "x.cdf")
+            with open(path, "wb") as f:
+                f.write(self.saved(self.VALUES["latin-1"], self.D.CDF_CHAR))
+            before = os.stat(path).st_size, open_bytes(path)
+            cdf = pycdfpp.load(path)
+            with self.assertRaises(pycdfpp.NotUtf8Warning):
+                pycdfpp.save(cdf, path)
+            del cdf
+            self.assertEqual((os.stat(path).st_size, open_bytes(path)), before)
+
+    def test_every_save_warns(self):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("x", np.array(self.VALUES["latin-1"]))
+        script = ("import pycdfpp, sys\ncdf = pycdfpp.load(sys.argv[1])\n"
+                  "for _ in range(3):\n    pycdfpp.save(cdf)\n")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "x.cdf")
+            with open(path, "wb") as f:
+                f.write(self.saved(self.VALUES["latin-1"], self.D.CDF_CHAR))
+            out = subprocess.run([sys.executable, "-c", script, path], capture_output=True, text=True, cwd=folder,
+                                 env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stderr.count("NotUtf8Warning: "), 3, out.stderr)
+
+    def test_records_the_file_leaves_out_are_not_checked(self):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("x", np.array([b"ab", b"\xf0\xf0", b"cd"]), pad_value=b"\xf0\xf0",
+                         sparse_records=pycdfpp.SparseRecords.pad_sparse_records,
+                         virtual_records=[False, True, False])
+        var = pycdfpp.load(self.saved_silently(cdf))["x"]
+        self.assertEqual(var.values.tolist(), [b"ab", b"\xf0\xf0", b"cd"])
+        cdf["x"].set_values(np.array([b"\xb0C", b"\xf0\xf0", b"cd"]), force=True)
+        cdf["x"].virtual_records = [False, True, False]
+        var = pycdfpp.load(self.saved_with_warning(cdf))["x"]
+        self.assertEqual(var.virtual_records.tolist(), [False, True, False])
+        self.assertEqual(var.values.tolist(), ["\xb0C".encode(), b"\xf0\xf0", b"cd"])
+
+    def test_the_pad_value_follows_the_length_of_the_strings(self):
+        for pad, expected in ((b"\xf0\xf0", b"\xf0\xf0\0"), ("ab", "ab\0"), ("a ", "a  ")):
+            with self.subTest(pad=pad):
+                cdf = pycdfpp.CDF()
+                cdf.add_variable("x", np.array(self.VALUES["latin-1"]), pad_value=pad)
+                self.assertEqual(pycdfpp.load(self.saved_with_warning(cdf))["x"].pad_value, expected)
 
     def test_encoded_values_are_utf8_or_else_latin1(self):
         expected = {
@@ -750,12 +864,12 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
                 cdf.add_variable("x", np.array([b"a", longest]))
                 self.assertEqual(cdf["x"].values_encoded.tolist(), ["a", longest.decode("latin-1")])
 
-    def test_an_untouched_pad_value_is_saved_byte_for_byte(self):
+    def test_a_pad_value_that_is_not_utf8_is_saved_byte_for_byte(self):
         for data_type, options in itertools.product(self.TEXT_TYPES, self.LOADS):
             with self.subTest(data_type=data_type, **options):
                 data = self.saved([b"cd", b"ab"], data_type, pad_value=b"\xf0\xf1")
                 self.assertIn(b"\xf0\xf1", data)
-                self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
+                self.assertEqual(self.saved_silently(pycdfpp.load(data, **options)), data)
 
     def test_a_pad_value_that_is_not_utf8_reads_as_bytes_and_can_be_copied(self):
         for data_type, pad, options in itertools.product(
@@ -769,7 +883,7 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
                 new.add_variable("x", np.array([b"cd", b"ab"]), data_type)
                 new["x"].pad_value = old.pad_value
                 self.assertEqual(new["x"].pad_value, pad)
-                self.assertEqual(bytes(pycdfpp.save(new)), data)
+                self.assertEqual(self.saved_silently(new), data)
 
     def test_a_utf8_pad_value_reads_as_str(self):
         for data_type, pad, options in itertools.product(

@@ -186,8 +186,8 @@ class StringEntries(unittest.TestCase):
 
     def test_latin1_is_read_as_utf8_by_default(self):
         cdf = pycdfpp.CDF()
-        cdf.add_attribute("a", [np.bytes_("été".encode("latin-1"))])
-        data = pycdfpp.save(cdf)
+        cdf.add_attribute("a", ["QZX"])
+        data = bytes(pycdfpp.save(cdf)).replace(b"QZX", "été".encode("latin-1"))
         self.assertEqual(pycdfpp.load(data).attributes["a"][0], "été")
         self.assertEqual(pycdfpp.load(data, iso_8859_1_to_utf8=True).attributes["a"][0], "été")
 

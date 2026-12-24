@@ -302,6 +302,31 @@ already with the right numpy dtype:
 
     cdf["Epoch"].add_attribute("FILLVAL", pycdfpp.default_fill_value(DataType.CDF_TIME_TT2000))
 
+.. _text-is-utf8:
+
+Text is UTF-8
+-------------
+
+CDF text must be UTF-8. A Python ``str`` always is. Text from an old file, or ``bytes`` you
+set yourself, may not be. ``pycdfpp`` then reads it as Latin-1, saves it as UTF-8, and shows a
+:class:`pycdfpp.NotUtf8Warning` listing what it converted. Read that list: if the text wasn't
+Latin-1, the saved text is wrong.
+
+The strings of a variable all have the same length. When a converted one needs more room than
+its trailing spaces give, all of them get longer.
+
+To refuse to save such text, turn the warning into an error. It comes before the file is
+opened, so an existing file is left as it was:
+
+.. code-block:: python
+
+    import warnings
+
+    warnings.simplefilter("error", pycdfpp.NotUtf8Warning)
+
+Pad values are the exception. The ones that aren't UTF-8 are filler bytes rather than text, so
+they are saved as they are.
+
 Pad values
 ----------
 

@@ -128,6 +128,7 @@ cdfpp_headers = files(
     'include/cdfpp/cdf-io/saving/disk-sync.hpp',
     'include/cdfpp/cdf-io/saving/create_records.hpp',
     'include/cdfpp/cdf-io/saving/file-layout.hpp',
+    'include/cdfpp/cdf-io/saving/utf8-text.hpp',
     'include/cdfpp/cdf-io/saving/layout_records.hpp',
     'include/cdfpp/cdf-io/saving/link_records.hpp'
 )

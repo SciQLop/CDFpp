@@ -388,6 +388,7 @@ Greenbelt, Maryland 20771 USA
 // all values anyway, so this doesn't raise peak memory.
 // With force_sync, it only returns once the file is on the disk, not only in the OS cache: a
 // crash or a power cut right after can't lose it. Slower, so off by default.
+// Text that isn't UTF-8 is read as Latin-1 and written as UTF-8: text_not_utf8 tells what.
 // Returns false when the file can't be opened, written or synced; throws std::invalid_argument,
 // before opening it, when an attribute name is both global and variable (see
 // check_attribute_scopes).
