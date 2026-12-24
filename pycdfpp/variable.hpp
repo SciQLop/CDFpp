@@ -79,9 +79,10 @@ compression: CompressionType
     variable compression type (supported values are no_compression, rle_compression, gzip_compression)
 compression_level: int
     GZIP compression level, from 1 to 9 (default 6), ignored by other compression types
-pad_value: list or str or None
+pad_value: list or str or bytes or None
     the value readers give the records the file doesn't store, read and set like the value of
-    an attribute of the variable's type (FILLVAL for instance); None when the file declares none
+    an attribute of the variable's type (FILLVAL for instance); bytes for text that isn't valid
+    UTF-8; None when the file declares none
 sparse_records: SparseRecords
     how readers fill the records the file doesn't store: with the pad value (pad_sparse_records),
     with the previous record (prev_sparse_records), or no sparse records (default)
@@ -738,11 +739,11 @@ void def_variable_wrapper(T& mod)
             "compression_level", &Variable::compression_level, &Variable::set_compression_level)
         .def_property("sparse_records", &Variable::sparse_records, &Variable::set_sparse_records)
         .def_property_readonly("_pad_value",
-            [](const Variable& var) -> std::optional<py_cdf_attr_data_t>
+            [](const Variable& var) -> py::object
             {
                 if (const auto& pad = var.pad_value())
-                    return to_py_cdf_data(*pad);
-                return std::nullopt;
+                    return to_py_pad_value(*pad);
+                return py::none();
             })
         .def(
             "_set_pad_value",

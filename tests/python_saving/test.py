@@ -735,6 +735,27 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
                 self.assertIn(b"\xf0\xf1", data)
                 self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
 
+    def test_a_pad_value_that_is_not_utf8_reads_as_bytes_and_can_be_copied(self):
+        for data_type, pad, options in itertools.product(
+                self.TEXT_TYPES, (b"\xf0\xf0", b"\xb0C", b"\xf0\0"), self.LOADS):
+            with self.subTest(data_type=data_type, pad=pad, **options):
+                data = self.saved([b"cd", b"ab"], data_type, pad_value=pad)
+                old = pycdfpp.load(data, **options)["x"]
+                self.assertIs(type(old.pad_value), bytes)
+                self.assertEqual(old.pad_value, pad)
+                new = pycdfpp.CDF()
+                new.add_variable("x", np.array([b"cd", b"ab"]), data_type)
+                new["x"].pad_value = old.pad_value
+                self.assertEqual(new["x"].pad_value, pad)
+                self.assertEqual(bytes(pycdfpp.save(new)), data)
+
+    def test_a_utf8_pad_value_reads_as_str(self):
+        for data_type, pad, options in itertools.product(
+                self.TEXT_TYPES, ("ab", "\xe9", " \0", "\0\0"), self.LOADS):
+            with self.subTest(data_type=data_type, pad=pad, **options):
+                data = self.saved([b"cd", b"ab"], data_type, pad_value=pad)
+                self.assertEqual(pycdfpp.load(data, **options)["x"].pad_value, pad)
+
     def test_text_can_be_read_back_after_it_is_set(self):
         for data_type, text in itertools.product(self.TEXT_TYPES, ("ab", "\xe9", b"ab")):
             expected = text.decode() if isinstance(text, bytes) else text
