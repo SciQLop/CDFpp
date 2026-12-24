@@ -10,7 +10,7 @@ import {
 } from "./plot-model.js";
 import { bindGestures } from "./plot-gestures.js";
 import { viridis, cellEdges, scaleTypeOf, isMonotonic, colorLUT, cellColors, pixelIndex, rasterize } from "./spectrogram.js";
-import { nsToISO, nsToSeconds } from "./render.js";
+import { decodeText, nsToISO, nsToSeconds } from "./render.js";
 
 const LINE_COLORS = ["#6c8aff", "#4ade80", "#fbbf24", "#f87171", "#22d3ee", "#c084fc", "#fb923c", "#a3e635"];
 const MAX_POINTS = 8000;   // line decimation cap
@@ -106,10 +106,9 @@ function decodeStrings(bytes, count) {
     if (!bytes || !count) return null;
     const len = Math.floor(bytes.length / count);
     if (len <= 0) return null;
-    const dec = new TextDecoder("utf-8", { fatal: false });
     const out = [];
     for (let i = 0; i < count; i++)
-        out.push(dec.decode(bytes.subarray(i * len, (i + 1) * len)).replace(/\0+$/, "").trim());
+        out.push(decodeText(bytes.subarray(i * len, (i + 1) * len)).replace(/\0+$/, "").trim());
     return out;
 }
 
