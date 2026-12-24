@@ -339,13 +339,40 @@ template <CDF_Types T>
     }
 }
 
+// Each string that isn't UTF-8 is read as Latin-1, like the attributes.
+[[nodiscard]] inline py::object decode_each_string(const py::module_& np, const py::object& strings)
+{
+    py::list decoded;
+    for (const auto& item : strings.attr("ravel")().attr("tolist")())
+    {
+        const auto text = py::reinterpret_borrow<py::bytes>(item);
+        const std::string_view bytes { text };
+        decoded.append(py::str(cdf::ensure_utf8<std::string>(bytes.data(), bytes.size())));
+    }
+    return np.attr("array")(decoded).attr("reshape")(strings.attr("shape"));
+}
+
+[[nodiscard]] inline py::object decode_strings(const py::module_& np, const py::object& strings)
+{
+    try
+    {
+        return np.attr("char").attr("decode")(strings, "utf-8");
+    }
+    catch (py::error_already_set& error)
+    {
+        if (not error.matches(PyExc_UnicodeDecodeError))
+            throw;
+    }
+    return decode_each_string(np, strings);
+}
+
 template <CDF_Types data_t, bool encode_strings>
 [[nodiscard]] py::object make_str_array(py::object& obj)
 {
     py::module_ np = py::module_::import("numpy");
     if constexpr (encode_strings)
     {
-        return np.attr("char").attr("decode")(py::memoryview(obj));
+        return decode_strings(np, np.attr("asarray")(py::memoryview(obj)));
     }
     else
     {

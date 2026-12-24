@@ -269,6 +269,22 @@ class Targeted(SameMixin, unittest.TestCase):
                         self.assertSameCall(ours, theirs, call, label)
                     del ours, theirs  # both hold the file: Windows can't delete it while they live
 
+    def test_text_that_the_encoding_cannot_read(self):
+        cdf = pycdfpp.CDF()
+        text = "\xb0C".encode("latin-1")
+        cdf.add_variable("x", np.array([text, b"nT"]), pad_value=text).add_attribute("units", np.bytes_(text))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "text.cdf"
+            pycdfpp.save(cdf, str(path))
+            calls = {"pad": lambda c: c.varinq("x").Pad, "varget": lambda c: c.varget("x"),
+                     "varattsget": lambda c: c.varattsget("x")}
+            for encoding in ("ascii", "utf-8", "latin-1"):
+                ours, theirs = cdfread.CDF(path, string_encoding=encoding), cdflib.CDF(path, string_encoding=encoding)
+                for label, call in calls.items():
+                    with self.subTest(label, encoding=encoding):
+                        self.assertSameCall(ours, theirs, call, label)
+                del ours, theirs  # both hold the file: Windows can't delete it while they live
+
     def test_descriptors_from_bytes(self):
         from pycdfpp.cdflib import _records
         for name in ("a_cdf.cdf", "a_compressed_cdf.cdf", "ge_k0_cpi_19921231_v02.cdf"):
