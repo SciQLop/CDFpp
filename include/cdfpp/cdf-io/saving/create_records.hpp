@@ -28,6 +28,7 @@
 #include "../compression.hpp"
 #include "../desc-records.hpp"
 #include "./records-saving.hpp"
+#include "./utf8-text.hpp"
 #include "cdfpp/cdf-enums.hpp"
 #include "cdfpp/cdf-file.hpp"
 #include "cdfpp/cdf-parallel.hpp"
@@ -113,8 +114,9 @@ namespace saving
 
     inline void create_file_attributes_records(const CDF& cdf, saving_context& svg_ctx)
     {
-        for (const auto& [name, attribute] : cdf.attributes)
+        for (const auto& [name, original] : cdf.attributes)
         {
+            const auto& attribute = in_utf8(original, svg_ctx.utf8_attributes);
             int32_t index = std::size(svg_ctx.body.file_attributes)
                 + std::size(svg_ctx.body.variable_attributes);
             auto& fac = svg_ctx.body.file_attributes.emplace_back(file_attribute_ctx { index,
@@ -160,10 +162,11 @@ namespace saving
     }
 
     inline void create_variable_attributes_records(
-        const variable_ctx& variable, saving_context& svg_ctx)
+        const Variable& source, const variable_ctx& variable, saving_context& svg_ctx)
     {
-        for (const auto& [name, attribute] : variable.variable->attributes)
+        for (const auto& [name, original] : source.attributes)
         {
+            const auto& attribute = in_utf8(original, svg_ctx.utf8_variable_attributes);
             auto& vac = declare_variable_attribute(name, svg_ctx);
             vac.attrs.push_back(&attribute);
             const auto& data = *attribute;
@@ -337,8 +340,9 @@ namespace saving
 
     inline void create_variables_records(const CDF& cdf, saving_context& svg_ctx)
     {
-        for (const auto& [name, variable] : cdf.variables)
+        for (const auto& [name, original] : cdf.variables)
         {
+            const auto& variable = in_utf8(original, svg_ctx.utf8_variables);
             int32_t index = std::size(svg_ctx.body.variables);
             auto& var_ctx = svg_ctx.body.variables.emplace_back(
                 variable_ctx { .compression = variable.compression_type(),
@@ -383,7 +387,7 @@ namespace saving
             if (variable.len())
                 create_values_records(
                     variable, var_ctx, record_size, per_block, svg_ctx.body.layout);
-            create_variable_attributes_records(var_ctx, svg_ctx);
+            create_variable_attributes_records(original, var_ctx, svg_ctx);
         }
     }
 

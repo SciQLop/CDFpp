@@ -42,7 +42,7 @@ __all__ = ['load', 'save', 'CDF', 'Variable', 'Attribute', 'VariableAttribute', 
            'to_datetime64', 'to_datetime', 'to_time_string', 'to_tt2000', 'to_epoch', 'to_epoch16',
            'tt2000_t', 'epoch', 'epoch16', 'default_fill_value', 'default_pad_value', 'to_dict_skeleton',
            'DataType', 'CompressionType', 'Majority', 'SparseRecords', 'Encoding', 'Checksum',
-           'ExperimentalCompressionWarning']
+           'ExperimentalCompressionWarning', 'NotUtf8Warning']
 
 
 def __dir__():
@@ -941,6 +941,29 @@ def _warn_if_experimental_compression(cdf: CDF):
                       ExperimentalCompressionWarning, stacklevel=3)
 
 
+class NotUtf8Warning(UserWarning):
+    """A CDF being saved held text that isn't UTF-8, the only encoding CDF allows: ``save`` read it as
+    Latin-1 and writes it as UTF-8, so the file gets other bytes than the ones in memory."""
+
+
+# Python shows a warning once per line of code by default: this one is shown at every save.
+warnings.simplefilter("always", NotUtf8Warning, append=True)
+
+
+def _warn_if_text_is_not_utf8(cdf: CDF):
+    found = _pycdfpp._text_not_utf8(cdf)
+    if found:
+        shown = "\n".join(f"  - {what}" for what in found[:20])
+        more = f"\n  - and {len(found) - 20} more" if len(found) > 20 else ""
+        warnings.warn(f"\n\n*** THE SAVED TEXT IS NOT THE TEXT YOU HAVE IN MEMORY ***\n\n"
+                      f"CDF text must be UTF-8, and this isn't:\n{shown}{more}\n\n"
+                      f"It was read as Latin-1 and converted to UTF-8, which can lengthen the strings of a "
+                      f"variable. If it wasn't Latin-1, the saved text is wrong. Give save() UTF-8 text to avoid "
+                      f"this.\nTo refuse to save such text instead: "
+                      f"warnings.simplefilter('error', pycdfpp.NotUtf8Warning)\n",
+                      NotUtf8Warning, stacklevel=3)
+
+
 def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None, force_sync: bool = False):
     """
     Save a CDF to a file, or to memory.
@@ -978,8 +1001,13 @@ def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None, force_sync: bool
     -----
     ExperimentalCompressionWarning
         When the CDF or one of its variables uses zstd_compression or blosc2_compression.
+    NotUtf8Warning
+        When an attribute or a variable holds text that isn't UTF-8. It is saved as UTF-8, read as
+        Latin-1. The warning comes before the file is opened: turned into an error, it leaves an
+        existing file as it was. Pad values are saved as they are.
     """
     _warn_if_experimental_compression(cdf)
+    _warn_if_text_is_not_utf8(cdf)
     if fname is None:
         if force_sync:
             raise ValueError("force_sync needs a file name: there is no disk to sync in memory")

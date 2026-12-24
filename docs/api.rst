@@ -97,6 +97,8 @@ Warnings
 
 .. autoclass:: ExperimentalCompressionWarning
 
+.. autoclass:: NotUtf8Warning
+
 Low-level inspection
 ====================
 

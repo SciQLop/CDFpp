@@ -272,10 +272,10 @@ class Targeted(SameMixin, unittest.TestCase):
     def test_text_that_the_encoding_cannot_read(self):
         cdf = pycdfpp.CDF()
         text = "\xb0C".encode("latin-1")
-        cdf.add_variable("x", np.array([text, b"nT"]), pad_value=text).add_attribute("units", np.bytes_(text))
+        cdf.add_variable("x", np.array([b"QZ", b"nT"]), pad_value=b"QZ").add_attribute("units", "QZ")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "text.cdf"
-            pycdfpp.save(cdf, str(path))
+            path.write_bytes(bytes(pycdfpp.save(cdf)).replace(b"QZ", text))
             calls = {"pad": lambda c: c.varinq("x").Pad, "varget": lambda c: c.varget("x"),
                      "varattsget": lambda c: c.varattsget("x")}
             for encoding in ("ascii", "utf-8", "latin-1"):

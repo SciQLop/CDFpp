@@ -354,6 +354,14 @@ struct cdf_bytes
 template <typename T>
 void def_cdf_saving_functions(T& mod)
 {
+    mod.def(
+        "_text_not_utf8",
+        [](const CDF& cdf)
+        {
+            py::gil_scoped_release release;
+            return io::text_not_utf8(cdf);
+        },
+        py::arg("cdf"));
 
     mod.def(
         "save",

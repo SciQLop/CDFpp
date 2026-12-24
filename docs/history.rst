@@ -8,14 +8,16 @@ The full notes of each release are on
 Unreleased
 ----------
 
-* Text variables holding Latin-1 characters can be read. The loader converted them to UTF-8,
-  which adds bytes, so they no longer matched the variable's shape: reading them raised, and
-  with ``lazy_load=False`` the whole file failed to load. ``.values`` now gives the bytes of
-  the file. Attributes are still converted.
-* ``Variable.values_encoded`` reads strings that aren't valid UTF-8 as Latin-1, instead of
-  raising ``UnicodeDecodeError``.
+* ``pycdfpp.save`` only writes UTF-8 text, the only encoding CDF allows. Text that isn't UTF-8 is
+  read as Latin-1 and converted, and a ``NotUtf8Warning`` lists it at every save. Such text was
+  written as it was. Turn the warning into an error to refuse it instead. In C++,
+  ``io::text_not_utf8(cdf)`` gives the list.
+* Text variables that break the rule and hold Latin-1 characters can be read. The loader converted
+  them to UTF-8, which adds bytes, so they no longer matched the variable's shape: reading them
+  raised, and with ``lazy_load=False`` the whole file failed to load. ``.values`` now gives the
+  bytes of the file, and ``.values_encoded`` the right strings.
 * ``Variable.pad_value`` returns ``bytes`` for text that isn't valid UTF-8, instead of raising
-  ``UnicodeDecodeError``. Set on another variable, they are saved unchanged.
+  ``UnicodeDecodeError``. Such a pad value is saved unchanged.
 * A ``str`` set in a ``CDF_UCHAR`` attribute or pad value can be read back before the file is
   saved.
 * ``pycdfpp.save(cdf, path, force_sync=True)`` only returns once the file is on the disk, so a
