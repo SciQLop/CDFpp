@@ -217,7 +217,7 @@ and ``pycdfpp`` writes it back when it saves the file.
 the value of an attribute of the variable's type, so a ``CDF_REAL4`` variable takes
 ``np.float32(-1e-30)``: a Python float that a float32 can't hold exactly is refused. The pad
 value of a text variable is a ``str``, or ``bytes`` when it isn't valid UTF-8. Both can be set
-on another variable unchanged.
+unchanged on another variable whose strings have the same length.
 
 .. code-block:: python
 
