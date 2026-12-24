@@ -16,7 +16,8 @@ Unreleased
   raising ``UnicodeDecodeError``.
 * ``Variable.pad_value`` returns ``bytes`` for text that isn't valid UTF-8, instead of raising
   ``UnicodeDecodeError``. Set on another variable, they are saved unchanged.
-* Text set in a ``CDF_UCHAR`` attribute or pad value can be read back before the file is saved.
+* A ``str`` set in a ``CDF_UCHAR`` attribute or pad value can be read back before the file is
+  saved.
 * ``pycdfpp.save(cdf, path, force_sync=True)`` only returns once the file is on the disk, so a
   crash or a power cut right after it can't lose the file. It is slower, and off by default.
   In C++: ``io::save(cdf, path, true)``.
