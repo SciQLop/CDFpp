@@ -495,7 +495,7 @@ namespace
         return count;
     }
 
-    template <bool iso_8859_1_to_utf8, typename stream_t, typename VDR_t>
+    template <typename stream_t, typename VDR_t>
     struct defered_variable_loader
     {
         defered_variable_loader(stream_t stream, cdf_encoding encoding, VDR_t vdr,
@@ -511,9 +511,11 @@ namespace
         {
         }
 
+        // Text values keep their bytes: converting Latin-1 to UTF-8 adds some, and the elements of
+        // a variable have a fixed width. Only attributes are converted.
         inline data_t operator()()
         {
-            return load_values<iso_8859_1_to_utf8>(
+            return load_values<false>(
                 load_var_data(this->p_stream, this->p_vdr, this->p_record_size,
                     this->p_record_count, p_compression, p_missing),
                 this->p_encoding);
@@ -538,7 +540,7 @@ namespace
         return cdf_sparse_records::no_sparse_records;
     }
 
-    template <cdf_r_z type, typename cdf_version_tag_t, bool iso_8859_1_to_utf8, typename context_t>
+    template <cdf_r_z type, typename cdf_version_tag_t, typename context_t>
     bool load_all_Vars(context_t& context, common::cdf_repr& cdf, bool lazy_load = false)
     {
         std::for_each(begin_VDR<type>(context), end_VDR<type>(context),
@@ -590,15 +592,15 @@ namespace
                     {
                         if (lazy_load)
                             return common::add_variable(cdf, vdr.Name.value, vdr.Num,
-                                lazy_data { defered_variable_loader<iso_8859_1_to_utf8,
-                                                decltype(context.buffer), decltype(vdr)> {
+                                lazy_data { defered_variable_loader<decltype(context.buffer),
+                                                decltype(vdr)> {
                                                 context.buffer, context.encoding(), vdr,
                                                 record_count, record_size, compression_type,
                                                 std::move(missing) },
                                     vdr.DataType },
                                 std::move(shape), is_nrv, is_zvariable);
                         return common::add_variable(cdf, vdr.Name.value, vdr.Num,
-                            load_values<iso_8859_1_to_utf8>(
+                            load_values<false>(
                                 load_var_data(context.buffer, vdr, record_size, record_count,
                                     compression_type, missing),
                                 context.encoding()),
@@ -622,11 +624,11 @@ namespace
     }
 }
 
-template <typename cdf_version_tag_t, bool iso_8859_1_to_utf8, typename context_t>
+template <typename cdf_version_tag_t, typename context_t>
 bool load_all(context_t& context, cdf::io::common::cdf_repr& cdf, bool lazy_load = false)
 {
-    return load_all_Vars<cdf_r_z::r, cdf_version_tag_t, iso_8859_1_to_utf8>(context, cdf, lazy_load)
-        & load_all_Vars<cdf_r_z::z, cdf_version_tag_t, iso_8859_1_to_utf8>(context, cdf, lazy_load);
+    return load_all_Vars<cdf_r_z::r, cdf_version_tag_t>(context, cdf, lazy_load)
+        & load_all_Vars<cdf_r_z::z, cdf_version_tag_t>(context, cdf, lazy_load);
 }
 
 }

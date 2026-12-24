@@ -189,24 +189,27 @@ auto visit(string_or_buffer_t& data, Ts... lambdas)
     return {};
 }
 
+template <CDF_Types data_type>
+[[nodiscard]] data_t text_to_data_t(const std::string& text)
+{
+    using char_t = from_cdf_type_t<data_type>;
+    if (text.empty())
+        return { no_init_vector<char_t> { { 0 } }, data_type };
+    return { no_init_vector<char_t>(std::cbegin(text), std::cend(text)), data_type };
+}
+
 data_t to_attr_data_entry(const std::string& values, CDF_Types data_type)
 {
-    if (data_type == CDF_Types::CDF_CHAR or data_type == CDF_Types::CDF_UCHAR)
+    switch (data_type)
     {
-        if (std::size(values) != 0)
-        {
-            return { no_init_vector<char>(std::cbegin(values), std::cend(values)), data_type };
-        }
-        else
-        {
-            return { no_init_vector<char> { { 0 } }, data_type };
-        }
-    }
-    else
-    {
-        throw std::invalid_argument { fmt::format(
-            "Cannot store string value as {}; expected CDF_CHAR or CDF_UCHAR",
-            cdf_type_str(data_type)) };
+        case CDF_Types::CDF_CHAR:
+            return text_to_data_t<CDF_Types::CDF_CHAR>(values);
+        case CDF_Types::CDF_UCHAR:
+            return text_to_data_t<CDF_Types::CDF_UCHAR>(values);
+        default:
+            throw std::invalid_argument { fmt::format(
+                "Cannot store string value as {}; expected CDF_CHAR or CDF_UCHAR",
+                cdf_type_str(data_type)) };
     }
 }
 

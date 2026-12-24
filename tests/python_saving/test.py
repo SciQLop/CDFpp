@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import types
 import tempfile
 import hashlib
+import itertools
 import shutil
 import numpy as np
 import math
@@ -695,6 +696,58 @@ class PycdfEncodingTest(unittest.TestCase):
         for name in ("VAX", "ALPHAVMSd", "ALPHAVMSg", "IA64VMSd", "IA64VMSg"):
             with self.subTest(encoding=name), self.assertRaises(ValueError):
                 cdf.encoding = getattr(pycdfpp.Encoding, name)
+
+
+class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
+    D = pycdfpp.DataType
+    TEXT_TYPES = (D.CDF_CHAR, D.CDF_UCHAR)
+    LOADS = [dict(iso_8859_1_to_utf8=iso, lazy_load=lazy)
+             for iso in (True, False) for lazy in (True, False)]
+    VALUES = {
+        "not text": [b"\xf0\xf0", b"ab"],
+        "latin-1": ["\xb0C".encode("latin-1"), b"nT"],
+        "utf-8 and latin-1": ["\xe9".encode(), "\xe9a".encode("latin-1")],
+        "utf-8": ["\xe9".encode(), b"ab"],
+        "several dimensions": [[b"\xf0\xf0", b"ab"], [b"cd", b"\xb5T"]],
+    }
+
+    def saved(self, values, data_type, **kwargs):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("x", np.array(values), data_type, **kwargs)
+        return bytes(pycdfpp.save(cdf))
+
+    def test_values_are_read_and_saved_byte_for_byte(self):
+        for (label, values), data_type, compression, options in itertools.product(
+                self.VALUES.items(), self.TEXT_TYPES,
+                (pycdfpp.CompressionType.no_compression, pycdfpp.CompressionType.gzip_compression),
+                self.LOADS):
+            with self.subTest(label, data_type=data_type, compression=compression, **options):
+                data = self.saved(values, data_type, compression=compression)
+                var = pycdfpp.load(data, **options)["x"]
+                self.assertEqual(var.values.tolist(), values)
+                self.assertEqual(var.shape, np.shape(values) + (2,))
+                self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
+
+    def test_an_untouched_pad_value_is_saved_byte_for_byte(self):
+        for data_type, options in itertools.product(self.TEXT_TYPES, self.LOADS):
+            with self.subTest(data_type=data_type, **options):
+                data = self.saved([b"cd", b"ab"], data_type, pad_value=b"\xf0\xf1")
+                self.assertIn(b"\xf0\xf1", data)
+                self.assertEqual(bytes(pycdfpp.save(pycdfpp.load(data, **options))), data)
+
+    def test_text_can_be_read_back_after_it_is_set(self):
+        for data_type, text in itertools.product(self.TEXT_TYPES, ("ab", "\xe9", b"ab")):
+            expected = text.decode() if isinstance(text, bytes) else text
+            with self.subTest(data_type=data_type, text=text):
+                cdf = pycdfpp.CDF()
+                cdf.add_attribute("global", [text], [data_type])
+                var = cdf.add_variable("x", np.array([b"cd", b"ab"]), data_type)
+                var.pad_value = text
+                var.add_attribute("own", text, data_type)
+                for c in (cdf, resaved(cdf)):
+                    self.assertEqual(c["x"].pad_value, expected)
+                    self.assertEqual(c["x"].attributes["own"].value, expected)
+                    self.assertEqual(c.attributes["global"][0], expected)
 
 
 def has_valid_md5(data: bytes):

@@ -1018,7 +1018,8 @@ def load(file_or_buffer: Union[str, os.PathLike, ByteString, Any], iso_8859_1_to
         most once. Paths and buffers take precedence over the reader protocol. The WASM
         build reads neither URLs nor readers: it raises ``NotImplementedError``.
     iso_8859_1_to_utf8 : bool, optional
-        Automatically convert Latin-1 characters to their equivalent UTF counterparts when True.
+        Automatically convert Latin-1 characters in attributes to their equivalent UTF counterparts when True.
+        The values of text variables always keep the bytes of the file.
         For CDF files prior to version 3.8, UTF-8 wasn't supported and some CDF files might contain "illegal" Latin-1 characters.
         This option has no impact on valid UTF-8 characters.
         (Default is True)
