@@ -1002,9 +1002,9 @@ def save(cdf: CDF, fname: Union[str, os.PathLike, None] = None, force_sync: bool
     ExperimentalCompressionWarning
         When the CDF or one of its variables uses zstd_compression or blosc2_compression.
     NotUtf8Warning
-        When an attribute or a variable holds text that isn't UTF-8. It is saved as UTF-8, read as
-        Latin-1. The warning comes before the file is opened: turned into an error, it leaves an
-        existing file as it was. Pad values are saved as they are.
+        When an attribute or a variable holds text that isn't UTF-8. It is read as Latin-1 and saved
+        as UTF-8. The warning comes before the file is opened: turned into an error, it leaves an
+        existing file as it was. Pad values are never converted.
     """
     _warn_if_experimental_compression(cdf)
     _warn_if_text_is_not_utf8(cdf)

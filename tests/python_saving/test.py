@@ -809,8 +809,6 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
             self.assertEqual((os.stat(path).st_size, open_bytes(path)), before)
 
     def test_every_save_warns(self):
-        cdf = pycdfpp.CDF()
-        cdf.add_variable("x", np.array(self.VALUES["latin-1"]))
         script = ("import pycdfpp, sys\ncdf = pycdfpp.load(sys.argv[1])\n"
                   "for _ in range(3):\n    pycdfpp.save(cdf)\n")
         with tempfile.TemporaryDirectory() as folder:
@@ -841,6 +839,41 @@ class PycdfTextThatIsNotUtf8Test(unittest.TestCase):
                 cdf = pycdfpp.CDF()
                 cdf.add_variable("x", np.array(self.VALUES["latin-1"]), pad_value=pad)
                 self.assertEqual(pycdfpp.load(self.saved_with_warning(cdf))["x"].pad_value, expected)
+
+    def test_the_fill_value_follows_the_length_of_the_strings(self):
+        for fill, expected in ((b"--", b"--"), (b"- ", b"-   "), (b"\xb0C", "\xb0C".encode())):
+            with self.subTest(fill=fill):
+                cdf = pycdfpp.CDF()
+                cdf.add_variable("x", np.array([b"\xf0\xf0", b"ab", b"cd"]), pad_value="..",
+                                 sparse_records=pycdfpp.SparseRecords.pad_sparse_records,
+                                 virtual_records=[False, True, False])
+                cdf["x"].add_attribute("FILLVAL", fill)
+                cdf["x"].add_attribute("other", b"--")
+                var = pycdfpp.load(self.saved_with_warning(cdf))["x"]
+                self.assertEqual(var.values.tolist(), ["\xf0\xf0".encode(), expected, b"cd"])
+                self.assertEqual(var.attributes["other"].value, "--")
+
+    def test_padding_with_too_little_room_is_used_before_the_strings_get_longer(self):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("x", np.array([b"\xb0\xb0 ", b"nT "]))
+        var = pycdfpp.load(self.saved_with_warning(cdf))["x"]
+        self.assertEqual(var.values.tolist(), ["\xb0\xb0".encode(), b"nT  "])
+
+    def test_saving_does_not_change_the_attributes_in_memory(self):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("x", np.array(self.VALUES["latin-1"]), pad_value=b"\xf0\xf0")
+        cdf["x"].add_attribute("FILLVAL", b"--")
+        cdf.add_attribute("global", [b"\xb0C"])
+        first = self.saved_with_warning(cdf)
+        self.assertEqual(cdf["x"].attributes["FILLVAL"].value, "--")
+        self.assertEqual(cdf["x"].pad_value, b"\xf0\xf0")
+        self.assertEqual(self.saved_with_warning(cdf, "global attribute 'global'", "variable 'x'"), first)
+
+    def test_a_long_warning_is_cut(self):
+        cdf = pycdfpp.CDF()
+        for i in range(23):
+            cdf.add_attribute(f"a{i}", [b"\xb0C"])
+        self.saved_with_warning(cdf, "global attribute 'a19'", "and 3 more")
 
     def test_encoded_values_are_utf8_or_else_latin1(self):
         expected = {

@@ -232,7 +232,7 @@ like ``°`` or ``µ``. It is too late to fix them, so ``pycdfpp`` reads them any
 * For text variables, ``.values_encoded`` gives the right strings, and ``.values`` the bytes
   of the file.
 
-``pycdfpp`` never writes Latin-1: see :ref:`text-is-utf8`.
+``pycdfpp`` converts such text to UTF-8 when it saves it: see :ref:`text-is-utf8`.
 
 Exploring a file
 ================
