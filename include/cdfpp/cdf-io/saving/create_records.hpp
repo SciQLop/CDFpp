@@ -166,7 +166,8 @@ namespace saving
     {
         for (const auto& [name, original] : source.attributes)
         {
-            const auto& attribute = in_utf8(original, svg_ctx.utf8_variable_attributes);
+            const auto& attribute = in_utf8(
+                original, source, *variable.variable, svg_ctx.utf8_variable_attributes);
             auto& vac = declare_variable_attribute(name, svg_ctx);
             vac.attrs.push_back(&attribute);
             const auto& data = *attribute;

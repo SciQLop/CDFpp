@@ -205,6 +205,12 @@ struct fixed_strings
     return converted;
 }
 
+[[nodiscard]] inline data_t lengthened(const data_t& entry, std::size_t length)
+{
+    const std::string text { entry.bytes_ptr(), entry.bytes() };
+    return text_data(padded(text, length, padding_of(text)), entry.type());
+}
+
 // Without its attributes: saving converts each of them on its own.
 [[nodiscard]] inline Variable to_utf8(const Variable& variable)
 {
@@ -220,10 +226,7 @@ struct fixed_strings
     converted.set_stored_records(strings.stored);
     converted.set_pad_value(variable.pad_value());
     if (const auto& pad = variable.pad_value(); pad and pad->bytes() == strings.length)
-    {
-        const std::string text { pad->bytes_ptr(), pad->bytes() };
-        converted.set_pad_value(text_data(padded(text, length, padding_of(text)), pad->type()));
-    }
+        converted.set_pad_value(lengthened(*pad, length));
     return converted;
 }
 
@@ -232,6 +235,27 @@ template <typename T>
 [[nodiscard]] const T& in_utf8(const T& original, std::list<T>& converted)
 {
     return is_utf8(original) ? original : converted.emplace_back(to_utf8(original));
+}
+
+[[nodiscard]] inline bool is_fill_value_of(
+    const VariableAttribute& attribute, const Variable& variable)
+{
+    return attribute.name == "FILLVAL" and is_string((*attribute).type())
+        and is_string(variable.type()) and not std::empty(variable.shape())
+        and (*attribute).bytes() == variable.shape().back();
+}
+
+// Readers ignore a FILLVAL that isn't as long as the strings of its variable, so it follows the
+// length they have in `saved`, what saving writes for `variable`.
+[[nodiscard]] inline const VariableAttribute& in_utf8(const VariableAttribute& original,
+    const Variable& variable, const Variable& saved, std::list<VariableAttribute>& converted)
+{
+    const auto& attribute = in_utf8(original, converted);
+    if (not is_fill_value_of(original, variable)
+        or (*attribute).bytes() >= saved.shape().back())
+        return attribute;
+    return converted.emplace_back(
+        VariableAttribute { original.name, lengthened(*attribute, saved.shape().back()) });
 }
 
 } // namespace cdf::io::saving

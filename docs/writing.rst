@@ -313,7 +313,8 @@ set yourself, may not be. ``pycdfpp`` then reads it as Latin-1, saves it as UTF-
 Latin-1, the saved text is wrong.
 
 The strings of a variable all have the same length. When a converted one needs more room than
-its trailing spaces give, all of them get longer.
+its trailing spaces or NULs give, all of them get longer. The pad value and ``FILLVAL`` are
+lengthened with them.
 
 To refuse to save such text, turn the warning into an error. It comes before the file is
 opened, so an existing file is left as it was:
@@ -325,7 +326,7 @@ opened, so an existing file is left as it was:
     warnings.simplefilter("error", pycdfpp.NotUtf8Warning)
 
 Pad values are the exception. The ones that aren't UTF-8 are filler bytes rather than text, so
-they are saved as they are.
+they are never converted.
 
 Pad values
 ----------
