@@ -36,19 +36,40 @@ using cpp_utils::containers::no_init_vector;
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <numeric>
+#include <unordered_set>
 #include <vector>
 
 namespace cdf::io::variable
 {
 namespace
 {
-    [[nodiscard]] std::size_t var_record_size(
-        const no_init_vector<uint32_t>& shape, CDF_Types type) noexcept
+    [[nodiscard]] inline std::size_t checked_product(std::size_t a, std::size_t b)
     {
-        if (std::size(shape))
-            return cdf_type_size(type) * flat_size(shape);
-        return cdf_type_size(type);
+        if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b)
+            throw std::runtime_error { "corrupt CDF: a variable is bigger than memory can be" };
+        return a * b;
+    }
+
+    [[nodiscard]] std::size_t var_record_size(const no_init_vector<uint32_t>& shape, CDF_Types type)
+    {
+        return std::accumulate(
+            std::cbegin(shape), std::cend(shape), cdf_type_size(type), checked_product);
+    }
+
+    // The format stores these as signed numbers, but no file can mean a negative one. MaxRec is -1
+    // for a variable without records.
+    template <typename cdf_vdr_t>
+    void check_counts(const cdf_vdr_t& vdr, std::size_t offset)
+    {
+        bool valid = vdr.MaxRec >= -1 && vdr.NumElems >= 0;
+        if constexpr (requires { vdr.zDimSizes; })
+            valid = valid
+                && std::none_of(std::cbegin(vdr.zDimSizes), std::cend(vdr.zDimSizes),
+                    [](int32_t size) { return size < 0; });
+        if (!valid)
+            throw_corrupt(offset, "describes a variable with a negative size");
     }
 
     template <cdf_r_z type, typename cdf_vdr_t, typename context_t>
@@ -149,61 +170,88 @@ namespace
         }
     }
 
-    // Lists the blocks under a VXR, reading only their headers: loading a VVR/CVVR would
-    // copy its data.
-    template <typename cdf_version_tag_t, typename stream_t>
-    void list_blocks(stream_t& stream, const cdf_VXR_t<cdf_version_tag_t>& vxr,
-        std::vector<values_block>& blocks)
+    template <typename cdf_version_tag_t>
+    void check_entries(const cdf_VXR_t<cdf_version_tag_t>& vxr, std::size_t offset)
     {
-        prefetch_child_headers(stream, vxr);
+        if (vxr.NusedEntries < 0 || vxr.NusedEntries > vxr.Nentries)
+            throw_corrupt(offset, "is an index with more used entries than entries");
         for (int32_t i = 0; i < vxr.NusedEntries; i++)
+            if (vxr.First[i] < 0 || vxr.Last[i] < vxr.First[i])
+                throw_corrupt(offset, "is an index of impossible records");
+    }
+
+    // Visits the VVRs and CVVRs of a variable, following its tree of VXRs. Reads only their
+    // headers: loading a VVR/CVVR would copy its data.
+    template <typename cdf_version_tag_t, typename stream_t>
+    struct blocks_visitor
+    {
+        // The CDF library makes trees of a few levels, most files have only one. Nested VXRs need
+        // more than a loop_detector: several entries can lead to the same one.
+        static constexpr int max_depth = 64;
+
+        stream_t& stream;
+        bool prefetch_headers;
+        std::unordered_set<std::size_t> visited_nested {};
+
+        // on_block returns whether to go on.
+        template <typename on_block_t>
+        bool visit(std::size_t vxr_offset, on_block_t& on_block, int depth = 0)
         {
-            const auto file_offset = static_cast<std::size_t>(vxr.Offset[i]);
+            loop_detector chain;
+            while (vxr_offset != 0)
+            {
+                chain.visit(vxr_offset);
+                if (depth > 0 && (depth > max_depth || !visited_nested.insert(vxr_offset).second))
+                    throw_corrupt(vxr_offset, "is linked in a loop");
+                cdf_VXR_t<cdf_version_tag_t> vxr;
+                load_record(vxr, stream, vxr_offset);
+                check_entries(vxr, vxr_offset);
+                if (prefetch_headers)
+                    prefetch_child_headers(stream, vxr);
+                for (int32_t i = 0; i < vxr.NusedEntries; i++)
+                    if (!visit_entry(vxr, i, on_block, depth))
+                        return false;
+                vxr_offset = static_cast<std::size_t>(vxr.VXRnext);
+            }
+            return true;
+        }
+
+    private:
+        template <typename on_block_t>
+        bool visit_entry(
+            const cdf_VXR_t<cdf_version_tag_t>& vxr, int32_t i, on_block_t& on_block, int depth)
+        {
+            const auto offset = static_cast<std::size_t>(vxr.Offset[i]);
             cdf_mutable_variable_record_t<cdf_version_tag_t> rec {};
-            if (!load_record(rec.header, stream, file_offset))
-                continue;
+            load_record(rec.header, stream, offset);
             switch (rec.header.record_type)
             {
                 case cdf_record_type::VVR:
                 case cdf_record_type::CVVR:
-                    blocks.push_back({ { static_cast<std::size_t>(vxr.First[i]),
-                                           static_cast<std::size_t>(vxr.Last[i]) },
-                        file_offset, static_cast<std::size_t>(rec.header.record_size) });
-                    break;
+                    return on_block(values_block {
+                        { static_cast<std::size_t>(vxr.First[i]),
+                            static_cast<std::size_t>(vxr.Last[i]) },
+                        offset, static_cast<std::size_t>(rec.header.record_size) });
                 case cdf_record_type::VXR:
-                    if (cdf_VXR_t<cdf_version_tag_t> sub; load_record(sub, stream, file_offset))
-                    {
-                        list_blocks<cdf_version_tag_t>(stream, sub, blocks);
-                        while (sub.VXRnext)
-                        {
-                            load_record(sub, stream, sub.VXRnext);
-                            list_blocks<cdf_version_tag_t>(stream, sub, blocks);
-                        }
-                    }
-                    break;
+                    return visit(offset, on_block, depth + 1);
                 default:
                     throw std::runtime_error {
                         "Error loading variable data expecting VVR, CVVR or VXR"
                     };
             }
         }
-    }
+    };
 
     template <typename cdf_version_tag_t, typename stream_t>
     std::vector<values_block> list_var_blocks(stream_t& stream, std::size_t vxr_head)
     {
         std::vector<values_block> blocks;
-        cdf_VXR_t<cdf_version_tag_t> vxr;
-        if (vxr_head != 0 && load_record(vxr, stream, vxr_head))
+        const auto add = [&](const values_block& block)
         {
-            list_blocks<cdf_version_tag_t>(stream, vxr, blocks);
-            while (vxr.VXRnext != 0)
-            {
-                if (!load_record(vxr, stream, vxr.VXRnext))
-                    throw std::runtime_error { "Failed to read vxr" };
-                list_blocks<cdf_version_tag_t>(stream, vxr, blocks);
-            }
-        }
+            blocks.push_back(block);
+            return true;
+        };
+        blocks_visitor<cdf_version_tag_t, stream_t> { stream, true }.visit(vxr_head, add);
         return blocks;
     }
 
@@ -213,6 +261,23 @@ namespace
         std::vector<record_range> records(std::size(blocks));
         std::ranges::transform(blocks, std::begin(records), &values_block::records);
         return records;
+    }
+
+    // A block can hold more than what is wanted, when it has records past the variable's last one.
+    // Decompressors need room for all of it.
+    template <typename compressed_t>
+    [[nodiscard]] bool inflate_block(cdf_compression_type compression_type,
+        const compressed_t& compressed, std::size_t block_size, char* output, std::size_t wanted)
+    {
+        if (block_size == wanted)
+            return decompression::inflate(compression_type, compressed, output, wanted) == wanted;
+        no_init_vector<char> block(std::min(
+            block_size, decompression::max_inflated_size(compression_type, std::size(compressed))));
+        if (decompression::inflate(compression_type, compressed, block.data(), std::size(block))
+            < wanted)
+            return false;
+        std::memcpy(output, block.data(), wanted);
+        return true;
     }
 
     // The block goes at the place of its first record: a file may leave records out (sparse
@@ -225,19 +290,22 @@ namespace
         const std::size_t offset = first * record_size;
         // Exactly this block's records: libdeflate may write scratch bytes anywhere in the space
         // it is given, which would land on a neighbour block decompressed by another thread.
-        const auto size = std::min((last - first + 1) * record_size, data_len - offset);
+        const auto block_size = checked_product(last - first + 1, record_size);
+        const auto size = std::min(block_size, data_len - offset);
         cdf_mutable_variable_record_t<cdf_version_tag_t> cvvr_or_vvr {};
-        if (!load_mut_record(cvvr_or_vvr, stream, block.file_offset))
-            return;
+        load_mut_record(cvvr_or_vvr, stream, block.file_offset);
         using vvr_t = typename decltype(cvvr_or_vvr)::vvr_t;
         using cvvr_t = typename decltype(cvvr_or_vvr)::cvvr_t;
         cvvr_or_vvr.visit(
             [&](const vvr_t& vvr) -> void {
+                if (size > vvr.data_size())
+                    throw_corrupt(block.file_offset, "holds fewer values than its index declares");
                 load_vvr_data<cdf_version_tag_t>(
                     stream, block.file_offset, size, vvr, data + offset);
             },
             [&](const cvvr_t& cvvr) -> void {
-                decompression::inflate(compression_type, cvvr.data, data + offset, size);
+                if (!inflate_block(compression_type, cvvr.data, block_size, data + offset, size))
+                    throw_corrupt(block.file_offset, "can't be decompressed");
             },
             [](const auto&) -> void {
                 throw std::runtime_error { "Error loading variable data expecting VVR or CVVR" };
@@ -248,8 +316,8 @@ namespace
     void load_blocks(stream_t& stream, std::vector<values_block>& blocks, char* data,
         std::size_t data_len, std::size_t record_size, const cdf_compression_type compression_type)
     {
-        std::erase_if(blocks,
-            [&](const values_block& block) { return block.records.first * record_size >= data_len; });
+        std::erase_if(blocks, [record_count = data_len / record_size](const values_block& block)
+            { return block.records.first >= record_count; });
         // Blocks write to disjoint parts of data, so they can be decompressed in any order.
         const bool worth_threads = compression_type != cdf_compression_type::no_compression
             && data_len >= parallel::min_bytes_worth_threads;
@@ -309,10 +377,11 @@ namespace
         const uint32_t record_count, const cdf_compression_type compression_type,
         const missing_records_t& missing)
     {
-        const auto data_len
-            = static_cast<std::size_t>(record_count) * static_cast<std::size_t>(record_size);
+        const auto data_len = checked_product(record_count, record_size);
         using version_t = typename VDR_t::cdf_version_t;
         data_t data = new_data_container(data_len, vdr.DataType);
+        if (data_len == 0)
+            return data;
         auto blocks = list_var_blocks<version_t>(stream, static_cast<std::size_t>(vdr.VXRhead));
         load_blocks<version_t>(
             stream, blocks, data.bytes_ptr(), data_len, record_size, compression_type);
@@ -395,7 +464,8 @@ namespace
     template <typename VDR_t>
     [[nodiscard]] bool declares_pad_value(const VDR_t& vdr)
     {
-        return (vdr.Flags & 2) && std::size(vdr.PadValues) == element_size_of(vdr);
+        return (vdr.Flags & 2) && std::size(vdr.PadValues) != 0
+            && std::size(vdr.PadValues) == element_size_of(vdr);
     }
 
     template <typename VDR_t>
@@ -438,40 +508,6 @@ namespace
     }
 
 
-    template <typename cdf_version_tag_t, typename stream_t>
-    void count_blocks_in_vxr(stream_t& stream, const cdf_VXR_t<cdf_version_tag_t>& vxr,
-        std::size_t& count, std::size_t limit)
-    {
-        for (int32_t i = 0; i < vxr.NusedEntries && count < limit; i++)
-        {
-            // The header alone gives the record type: fully loading a VVR/CVVR would copy its
-            // data.
-            cdf_mutable_variable_record_t<cdf_version_tag_t> rec {};
-            if (!load_record(rec.header, stream, vxr.Offset[i]))
-                continue;
-            switch (rec.header.record_type)
-            {
-                case cdf_record_type::VVR:
-                case cdf_record_type::CVVR:
-                    ++count;
-                    break;
-                case cdf_record_type::VXR:
-                    if (cdf_VXR_t<cdf_version_tag_t> sub; load_record(sub, stream, vxr.Offset[i]))
-                    {
-                        count_blocks_in_vxr<cdf_version_tag_t>(stream, sub, count, limit);
-                        while (sub.VXRnext && count < limit)
-                        {
-                            load_record(sub, stream, sub.VXRnext);
-                            count_blocks_in_vxr<cdf_version_tag_t>(stream, sub, count, limit);
-                        }
-                    }
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
-
     // Counts the leaf VVR/CVVR blocks reachable from a variable's VXR head, stopping
     // early once `limit` is reached (callers only need contiguous ⟺ count <= 1). Reads
     // index records only — no variable data — so it is cheap and works in lazy mode.
@@ -479,19 +515,8 @@ namespace
     std::size_t count_var_blocks(stream_t stream, std::size_t vxr_head, std::size_t limit = 2)
     {
         std::size_t count = 0UL;
-        if (vxr_head != 0)
-        {
-            cdf_VXR_t<cdf_version_tag_t> vxr;
-            if (load_record(vxr, stream, vxr_head))
-            {
-                count_blocks_in_vxr<cdf_version_tag_t>(stream, vxr, count, limit);
-                while (vxr.VXRnext && count < limit)
-                {
-                    load_record(vxr, stream, vxr.VXRnext);
-                    count_blocks_in_vxr<cdf_version_tag_t>(stream, vxr, count, limit);
-                }
-            }
-        }
+        const auto add = [&](const values_block&) { return ++count < limit; };
+        blocks_visitor<cdf_version_tag_t, stream_t> { stream, false }.visit(vxr_head, add);
         return count;
     }
 
@@ -548,6 +573,7 @@ namespace
             {
                 const auto& [offset, vdr] = blk;
                 {
+                    check_counts(vdr, offset);
                     auto shape = get_variable_dimensions<type>(vdr, context);
                     const std::size_t record_size = var_record_size(shape, vdr.DataType);
                     const auto is_nrv = common::is_nrv(vdr);

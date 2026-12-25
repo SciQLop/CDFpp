@@ -26,6 +26,7 @@
 #pragma once
 #include "../cdf-enums.hpp"
 #include <cdfpp_config.h>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 #ifdef CDFpp_USE_LIBDEFLATE
@@ -77,6 +78,23 @@ std::size_t inflate(const T& input, char* output, const std::size_t output_size)
         return blosc2::inflate(input, output, output_size);
 #endif
     throw std::runtime_error("Unknown compression type.");
+}
+
+// The most bytes compressed data of this size can hold. Deflate copies at most 258 bytes for 2
+// bits, RLE writes at most 256 zeros for 2 bytes; the other methods have no useful limit.
+[[nodiscard]] constexpr std::size_t max_inflated_size(
+    cdf_compression_type type, std::size_t compressed_size) noexcept
+{
+    const auto times = [compressed_size](std::size_t ratio)
+    {
+        constexpr auto max = std::numeric_limits<std::size_t>::max();
+        return compressed_size > max / ratio ? max : compressed_size * ratio;
+    };
+    if (type == cdf_compression_type::gzip_compression)
+        return times(1032);
+    if (type == cdf_compression_type::rle_compression)
+        return times(128);
+    return std::numeric_limits<std::size_t>::max();
 }
 
 template <typename T>

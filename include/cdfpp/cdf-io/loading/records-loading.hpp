@@ -27,10 +27,15 @@
 
 #include "../desc-records.hpp"
 #include "../endianness.hpp"
+#include "../decompression.hpp"
 #include "./buffers.hpp"
 #include "cdfpp/cdf-helpers.hpp"
 #include <cpp_utils/serde/serde.hpp>
+#include <algorithm>
 #include <functional>
+#include <limits>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -45,6 +50,15 @@ template <typename cpr_t>
         && cpr.cParms[0] >= 1 && cpr.cParms[0] <= 9)
         return cpr.cParms[0];
     return default_gzip_level;
+}
+
+// Before version 2.5, the CDR had a longer copyright and each VDR 128 unused bytes. NASA's library
+// removes both when it updates such a file, which can keep its old version number.
+template <typename cdr_t>
+[[nodiscard]] bool has_v2_4_layout(const cdr_t& cdr)
+{
+    constexpr std::size_t shortened_CDR_size = 304;
+    return cdr.Release < 5 && cdr.header.record_size > shortened_CDR_size;
 }
 
 template <typename buffer_t, typename version_t>
@@ -70,19 +84,12 @@ struct parsing_context_t
     }
 };
 
-// Called with a raw buffer/stream directly — records with no external-context need
-// (CDR/GDR/CCR/CPR at file scope), or the unit tests exercising a buffer container
-// directly. buffer_t&& (forwarding reference) rather than buffer_t&: it's simply the
-// more general choice, binding both lvalue containers (as every call site does today)
-// and any rvalue that might be passed, without needing two overloads.
-//
-// The explicit cpp_utils::serde::no_context{} is load-bearing, not decorative:
-// cpp_utils::serde::deserialize's mutating (SPLIT_FIELDS-generated) overload has no
-// default for its context parameter — unlike the value-returning convenience
-// overload — so omitting it doesn't fall back to no_context, it silently shifts
-// every field binding by one position (the first decomposed field gets bound to the
-// context slot instead of being read at all). Confirmed by a standalone repro
-// against the real cpp_utils headers before writing this comment.
+[[noreturn]] inline void throw_corrupt(std::size_t offset, const std::string& reason)
+{
+    throw std::runtime_error { "corrupt CDF: record at offset " + std::to_string(offset) + " "
+        + reason };
+}
+
 template <typename version_t, typename buffer_t>
 std::size_t record_size_at(const buffer_t& buffer, std::size_t offset)
 {
@@ -94,40 +101,68 @@ template <typename version_t>
 inline constexpr std::size_t record_header_size
     = sizeof(cdf_offset_field_t<version_t>) + sizeof(cdf_record_type);
 
-// Fetches a record's bytes before it is parsed in place, when the buffer is remote: first its
-// header, which gives its size, then the whole record. A no-op for local buffers.
-template <typename version_t, typename buffer_t>
-void ensure_versioned_record(const buffer_t& buffer, std::size_t offset, bool header_only)
+// Checks that the file holds these bytes, and fetches them when the buffer is remote.
+template <typename buffer_t>
+void ensure_bytes(const buffer_t& buffer, std::size_t offset, std::size_t size)
 {
-    buffer.ensure(offset, record_header_size<version_t>);
+    if constexpr (requires { buffer.ensure(offset, size); })
+        buffer.ensure(offset, size);
+    else if (offset > std::size(buffer) || size > std::size(buffer) - offset)
+        throw_corrupt(offset, "goes past the end of the file");
+}
+
+// First the header, which gives the record's size, then the whole record.
+template <typename version_t, typename buffer_t>
+[[nodiscard]] std::size_t ensure_versioned_record(
+    const buffer_t& buffer, std::size_t offset, bool header_only)
+{
+    ensure_bytes(buffer, offset, record_header_size<version_t>);
     if (header_only)
-        return;
+        return record_header_size<version_t>;
     const auto size = record_size_at<version_t>(buffer, offset);
     if (size < record_header_size<version_t>)
-        throw std::runtime_error { "corrupt CDF: record at offset " + std::to_string(offset)
-            + " is smaller than its own header (" + std::to_string(size) + " bytes)" };
-    buffer.ensure(offset, size);
+        throw_corrupt(
+            offset, "is smaller than its own header (" + std::to_string(size) + " bytes)");
+    ensure_bytes(buffer, offset, size);
+    return size;
 }
 
+// The bytes a record is decoded from, checked to be in the file and fetched. Decoding only sees
+// the record itself: a damaged count can't make it read what follows.
 template <typename record_t, typename buffer_t>
-void ensure_record(const buffer_t& buffer, std::size_t offset)
+std::span<const char> ensure_record(const buffer_t& buffer, std::size_t offset)
 {
     using plain_record_t = std::remove_cvref_t<record_t>;
-    if constexpr (!requires { buffer.ensure(offset, offset); })
-        return;
-    else if constexpr (requires { typename plain_record_t::cdf_version_t; })
-        ensure_versioned_record<typename plain_record_t::cdf_version_t>(
+    if constexpr (requires { typename plain_record_t::cdf_version_t; })
+    {
+        const auto size = ensure_versioned_record<typename plain_record_t::cdf_version_t>(
             buffer, offset, is_cdf_DR_header_v<record_t>);
+        return { buffer.data() + offset, size };
+    }
     else
-        buffer.ensure(offset, std::min(sizeof(plain_record_t), buffer.size() - std::min(offset, buffer.size())));
+    {
+        const std::size_t available = std::size(buffer) - std::min(offset, std::size(buffer));
+        if constexpr (requires { buffer.ensure(offset, available); })
+            buffer.ensure(offset, std::min(sizeof(plain_record_t), available));
+        return { buffer.data() + std::size(buffer) - available, available };
+    }
 }
 
+// Called with a raw buffer/stream directly: records with no external-context need
+// (CDR/GDR/CCR/CPR at file scope), or the unit tests exercising a buffer container directly.
+//
+// The explicit cpp_utils::serde::no_context{} is load-bearing, not decorative:
+// cpp_utils::serde::deserialize's mutating (SPLIT_FIELDS-generated) overload has no
+// default for its context parameter — unlike the value-returning convenience
+// overload — so omitting it doesn't fall back to no_context, it silently shifts
+// every field binding by one position (the first decomposed field gets bound to the
+// context slot instead of being read at all). Confirmed by a standalone repro
+// against the real cpp_utils headers before writing this comment.
 template <typename record_t, typename buffer_t>
 inline std::size_t load_record(record_t& r, buffer_t&& buffer, std::size_t offset)
 {
-    ensure_record<record_t>(buffer, offset);
-    return cpp_utils::serde::deserialize(
-        r, std::forward<buffer_t>(buffer), offset, cpp_utils::serde::no_context {});
+    const auto bytes = ensure_record<record_t>(buffer, offset);
+    return offset + cpp_utils::serde::deserialize(r, bytes, 0, cpp_utils::serde::no_context {});
 }
 
 // Called with the full parsing_context_t (as begin_ADR/begin_VDR/etc. do) for a
@@ -136,20 +171,66 @@ template <typename record_t, typename buffer_t, typename version_t>
 inline std::size_t load_record(
     record_t& r, parsing_context_t<buffer_t, version_t>& parsing_context, std::size_t offset)
 {
-    ensure_record<record_t>(parsing_context.buffer, offset);
-    return cpp_utils::serde::deserialize(
-        r, parsing_context.buffer, offset, cpp_utils::serde::no_context {});
+    return load_record(r, parsing_context.buffer, offset);
 }
 
-// cdf_rVDR_t specialization: DimVarys needs the GDR's rNumDims, external to the
-// record itself — thread it through as context.
+// DimVarys needs the GDR's rNumDims, external to the record itself.
+template <typename version_t, typename buffer_t>
+inline std::size_t load_record(cdf_rVDR_t<version_t>& r, const buffer_t& buffer,
+    std::size_t offset, const vdr_context_t<version_t>& vdr_context)
+{
+    const auto bytes = ensure_record<cdf_rVDR_t<version_t>>(buffer, offset);
+    return offset + cpp_utils::serde::deserialize(r, bytes, 0, vdr_context);
+}
+
 template <typename version_t, typename buffer_t>
 inline std::size_t load_record(cdf_rVDR_t<version_t>& r,
     parsing_context_t<buffer_t, version_t>& parsing_context, std::size_t offset)
 {
-    ensure_record<cdf_rVDR_t<version_t>>(parsing_context.buffer, offset);
-    return cpp_utils::serde::deserialize(r, parsing_context.buffer, offset,
+    return load_record(r, parsing_context.buffer, offset,
         vdr_context_t<version_t> { parsing_context.gdr.rNumDims });
+}
+
+// Records are linked by their offsets, and a damaged file can link them in a loop. Finds one
+// with a single comparison per record and no memory:
+// https://en.wikipedia.org/wiki/Cycle_detection#Brent's_algorithm
+struct loop_detector
+{
+    std::size_t seen = 0;
+    std::size_t steps = 0;
+    std::size_t limit = 1;
+
+    void visit(std::size_t offset)
+    {
+        if (offset == seen)
+            throw_corrupt(offset, "is linked in a loop");
+        if (++steps == limit)
+        {
+            seen = offset;
+            steps = 0;
+            limit *= 2;
+        }
+    }
+};
+
+// The whole file a CCR holds, with the magic numbers before it: the offsets it uses count them.
+template <typename buffer_t, typename version_t>
+[[nodiscard]] no_init_vector<char> decompressed_file(
+    const buffer_t& buffer, const cdf_CCR_t<version_t>& ccr, cdf_compression_type compression_type)
+{
+    constexpr std::size_t magic_size = 8;
+    if (ccr.uSize > decompression::max_inflated_size(compression_type, std::size(ccr.data))
+        || ccr.uSize > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())
+                - magic_size)
+        throw_corrupt(magic_size,
+            "can't hold the " + std::to_string(ccr.uSize) + " bytes it declares");
+    no_init_vector<char> data(magic_size + static_cast<std::size_t>(ccr.uSize));
+    buffer.read(data.data(), 0, magic_size);
+    if (decompression::inflate(
+            compression_type, ccr.data, data.data() + magic_size, std::size(data) - magic_size)
+        != ccr.uSize)
+        throw_corrupt(magic_size, "can't be decompressed");
+    return data;
 }
 
 template <typename version_t>
@@ -211,6 +292,7 @@ struct blk_iterator
     parsing_context_t& parsing_context;
     std::function<std::size_t(value_t&)> next;
     std::tuple<Args...> load_opt_args;
+    loop_detector loops;
 
     blk_iterator(std::size_t offset, parsing_context_t& parsing_context,
         std::function<std::size_t(value_t&)>&& next, Args... args)
@@ -253,6 +335,7 @@ struct blk_iterator
     template <size_t... Is>
     std::size_t wrapper_load(std::size_t offset, std::index_sequence<Is...>)
     {
+        loops.visit(offset);
         block.first = offset;
         return load_record(block.second, parsing_context, offset, std::get<Is>(load_opt_args)...);
     }
