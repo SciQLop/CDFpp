@@ -75,6 +75,8 @@ jobs:
         with:
           key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.CIBW_ARCHS }}  # Make cache specific to OS/ARCH
           max-size: "5G"
+          # Homebrew has no prebuilt ccache for Intel Macs: compiling it there takes about 6 hours
+          install: ${{ matrix.os == 'macos-15-intel' && 'binary' || 'detect' }}
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.4.0
       - uses: actions/upload-artifact@v7
