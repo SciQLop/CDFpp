@@ -843,7 +843,7 @@ to convert to datetime.datetime
 
     Returns
     -------
-    List[datetime.datetime]
+    List[datetime.datetime], or datetime.datetime for a single value or a 0-d array
 
     Raises
     ------

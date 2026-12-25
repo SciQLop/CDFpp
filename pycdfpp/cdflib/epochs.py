@@ -32,7 +32,7 @@ _MS_FROM_YEAR_0_TO_1970 = 62167219200000
 _S_FROM_YEAR_0_TO_1970 = 62167219200
 _YEAR_10000_MS = 315569520000000.0  # CDF_EPOCH of the first date pycdfpp shows as the fill date
 _MS_IN_400_YEARS = 146097 * 86400000.0  # the Gregorian calendar repeats after 400 years
-_MAX_EPOCH_MS = 1e29  # the years of later ones don't fit in 64 bits
+_MAX_EPOCH_MS = 2.0 ** 95  # later doubles are too coarse to count the 400-year cycles
 _UNIX_TT2000_FILL = 253402300799.999  # 9999-12-31T23:59:59.999, the fill date
 # pycdfpp's numpy record types for raw CDF time values
 _RECORDS = {
