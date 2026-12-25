@@ -44,6 +44,11 @@ Unreleased
 * :func:`pycdfpp.to_datetime64` and :func:`pycdfpp.to_datetime` convert 0-d arrays. The first gave an
   empty array.
 * ``pycdfpp.cdflib``: dates after the year 9999 are no longer shown as the fill date.
+* Damaged files raise a ``RuntimeError`` that says where the damage is. Cut files, wrong offsets,
+  sizes or counts, records linked in a loop and compressed values that can't be decompressed could
+  crash the program, hang it, or give wrong values. A damaged record count can still ask for a lot
+  of memory when the values are read.
+* Files of CDF 2.4 or older that a newer CDF library has updated can always be read. Some raised.
 
 0.20.0 (2026-11-04)
 -------------------

@@ -91,6 +91,9 @@ struct shared_buffer_t
 
     void read(char* dest, std::size_t offset, std::size_t size) const
     {
+        // An empty container has a null pointer, which memcpy must not get.
+        if (size == 0)
+            return;
         if constexpr (requires(const buffer_t& b) { b.check_present(offset, size); })
             if (no_fetch_thread)
                 p_buffer->check_present(offset, size);

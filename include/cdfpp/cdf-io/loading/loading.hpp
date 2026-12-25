@@ -94,12 +94,27 @@ namespace
                                                           : cdf_checksum::no_checksum;
     }
 
+    // Each variable has a record of its own, so the file's size limits how many there can be.
+    template <typename parsing_context_t>
+    [[nodiscard]] std::size_t checked_variable_count(
+        const parsing_context_t& parsing_context, int32_t count)
+    {
+        constexpr auto smallest_record
+            = record_header_size<typename parsing_context_t::version_tag>;
+        if (count < 0
+            || static_cast<std::size_t>(count) > std::size(parsing_context.buffer) / smallest_record)
+            throw_corrupt(parsing_context.cdr.GDRoffset,
+                "declares " + std::to_string(count) + " variables");
+        return static_cast<std::size_t>(count);
+    }
+
     template <bool iso_8859_1_to_utf8, typename parsing_context_t>
     [[nodiscard]] std::optional<CDF> impl_parse_cdf(
         parsing_context_t& parsing_context, bool lazy_load = false)
     {
-        common::cdf_repr repr { static_cast<std::size_t>(parsing_context.gdr.NrVars),
-            static_cast<std::size_t>(parsing_context.gdr.NzVars) };
+        common::cdf_repr repr { checked_variable_count(
+                                    parsing_context, parsing_context.gdr.NrVars),
+            checked_variable_count(parsing_context, parsing_context.gdr.NzVars) };
         repr.majority = parsing_context.majority;
         repr.distribution_version = parsing_context.distribution_version();
         repr.compression_type = parsing_context.compression_type;
@@ -127,12 +142,9 @@ namespace
             {
                 cdf_CPR_t<cdf_version_tag_t> CPR;
                 load_record(CPR, buffer, CCR.CPRoffset);
-                no_init_vector<char> data(8UL + CCR.uSize);
-                buffer.read(data.data(), 0, 8);
-                decompression::inflate(
-                    CPR.cType, CCR.data, data.data() + 8UL, std::size(data) - 8UL);
                 auto parsing_ctx = make_parsing_context(cdf_version_tag_t {},
-                    buffers::make_shared_array_adapter(std::move(data)), CPR.cType);
+                    buffers::make_shared_array_adapter(decompressed_file(buffer, CCR, CPR.cType)),
+                    CPR.cType);
                 parsing_ctx.compression_level = gzip_level(CPR);
                 return impl_parse_cdf<common::with_iso_8859_1_to_utf8<iso_8859_1_to_utf8>>(
                     parsing_ctx, lazy_load);
@@ -145,7 +157,7 @@ namespace
                 std::forward<buffer_t>(buffer), cdf_compression_type::no_compression);
             if constexpr (!is_v3_v<cdf_version_tag_t>)
             {
-                if (parsing_ctx.cdr.Release >= 5)
+                if (!has_v2_4_layout(parsing_ctx.cdr))
                 {
                     auto new_ctx = make_parsing_context(v2_5_or_more_tag {},
                         std::move(parsing_ctx.buffer), cdf_compression_type::no_compression);
@@ -173,6 +185,8 @@ namespace
         buffer_t&& buffer, iso_8859_1_to_utf8 iso_8859_1_to_utf8_tag, bool lazy_load = false)
         -> decltype(buffer.read(std::declval<char*>(), 0UL, 0UL), std::optional<CDF> {})
     {
+        if (std::size(buffer) < sizeof(common::magic_numbers_t))
+            return std::nullopt;
         auto magic = get_magic(buffer);
         if (common::is_cdf(magic))
         {

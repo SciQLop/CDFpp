@@ -32,9 +32,11 @@
 #include "../loading/records-loading.hpp"
 #include <cpp_utils/containers/no_init_vector.hpp>
 using cpp_utils::containers::no_init_vector;
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -167,10 +169,6 @@ void for_each_record(buffer_t& buffer, version_t, std::size_t start_offset, std:
     std::size_t offset = start_offset;
     while (offset < end_offset)
     {
-        details::record_header_peek_t<version_t> peek {};
-        load_record(peek, buffer, offset);
-        const auto record_size = static_cast<std::size_t>(peek.record_size);
-
         auto report = [&](corruption_kind kind, std::string detail)
         {
             recovery_action action
@@ -180,6 +178,19 @@ void for_each_record(buffer_t& buffer, version_t, std::size_t start_offset, std:
             offset += action.skip_count;
             return true;
         };
+
+        if (end_offset - offset < header_size)
+        {
+            if (!report(corruption_kind::undersized_record,
+                    "only " + std::to_string(end_offset - offset)
+                        + " bytes left, a record needs at least " + std::to_string(header_size)))
+                return;
+            continue;
+        }
+
+        details::record_header_peek_t<version_t> peek {};
+        load_record(peek, buffer, offset);
+        const auto record_size = static_cast<std::size_t>(peek.record_size);
 
         if (record_size < header_size)
         {
@@ -251,8 +262,7 @@ void for_each_record(buffer_t& buffer, version_t, std::size_t start_offset, std:
             {
                 cdf_rVDR_t<version_t> r {};
                 vdr_context_t<version_t> ctx { gdr_ctx ? gdr_ctx->rNumDims : 0 };
-                ensure_record<decltype(r)>(buffer, offset);
-                cpp_utils::serde::deserialize(r, buffer, offset, ctx);
+                load_record(r, buffer, offset, ctx);
                 on_record(offset, r);
                 break;
             }
@@ -337,12 +347,24 @@ namespace details
         load_record(cpr, buffer, ccr.CPRoffset);
         on_record(8UL, ccr);
         on_record(static_cast<std::size_t>(ccr.CPRoffset), cpr);
-        no_init_vector<char> data(8UL + ccr.uSize);
-        buffer.read(data.data(), 0, 8);
-        decompression::inflate(cpr.cType, ccr.data, data.data() + 8UL, std::size(data) - 8UL);
-        auto decompressed = buffers::make_shared_array_adapter(std::move(data));
+        auto decompressed
+            = buffers::make_shared_array_adapter(decompressed_file(buffer, ccr, cpr.cType));
         for_each_record(decompressed, version_t {}, start_offset, decompressed.size(),
             std::forward<on_record_t>(on_record), std::forward<on_corruption_t>(on_corruption));
+    }
+
+    // Whatever size the CDR declares: the walk reports a damaged one.
+    template <typename version_t, typename buffer_t>
+    cdf_CDR_t<version_t> peek_CDR(buffer_t& buffer)
+    {
+        constexpr std::size_t offset = 8;
+        constexpr std::size_t biggest_CDR = 2048;
+        const auto size = std::min(biggest_CDR, buffer.size() - std::min(offset, buffer.size()));
+        ensure_bytes(buffer, offset, size);
+        const std::span<const char> bytes { buffer.data() + offset, size };
+        cdf_CDR_t<version_t> cdr {};
+        cpp_utils::serde::deserialize(cdr, bytes, 0, cpp_utils::serde::no_context {});
+        return cdr;
     }
 
     // With the CDR checksum flag set, the file ends with a 16-byte MD5 digest, not a record.
@@ -351,9 +373,7 @@ namespace details
     {
         constexpr int32_t checksum_flag = 4;
         constexpr std::size_t md5_size = 16;
-        cdf_CDR_t<version_t> cdr {};
-        load_record(cdr, buffer, 8);
-        return buffer.size() - ((cdr.Flags & checksum_flag) ? md5_size : 0);
+        return buffer.size() - ((peek_CDR<version_t>(buffer).Flags & checksum_flag) ? md5_size : 0);
     }
 
     template <typename version_t, typename buffer_t, typename on_record_t, typename on_corruption_t>
@@ -401,9 +421,7 @@ void for_each_record(buffer_t&& buffer, std::size_t start_offset, on_record_t&& 
     }
     else
     {
-        cdf_CDR_t<v2x_tag> cdr_probe {};
-        load_record(cdr_probe, buffer, 8);
-        if (cdr_probe.Release >= 5)
+        if (!has_v2_4_layout(details::peek_CDR<v2x_tag>(buffer)))
             details::run<v2_5_or_more_tag>(buffer, false, start_offset,
                 std::forward<on_record_t>(on_record), std::forward<on_corruption_t>(on_corruption));
         else
