@@ -566,5 +566,52 @@ class PycdfToTT2000SpecialValues(unittest.TestCase):
                          631108869252500000)
 
 
+class PycdfBetweenCdfTimes(unittest.TestCase):
+    """Converting arrays of CDF times to another CDF time type."""
+    CONVERSIONS = {'tt2000': pycdfpp.to_tt2000, 'epoch': pycdfpp.to_epoch, 'epoch16': pycdfpp.to_epoch16}
+    DTYPES = {name: convert(np.array(['2020'], 'datetime64[ns]')).dtype for name, convert in CONVERSIONS.items()}
+    TT2000_FILL, TT2000_PAD, TT2000_ILLEGAL = -9223372036854775808, -9223372036854775807, -9223372036854775805
+    FILL = {'tt2000': (TT2000_FILL,), 'epoch': (-1e31,), 'epoch16': (-1e31, -1e31)}
+    PAD = {'tt2000': (TT2000_PAD,), 'epoch': (0.,), 'epoch16': (0., 0.)}
+
+    def converted(self, source, target, *values):
+        return self.CONVERSIONS[target](np.array(list(values), dtype=self.DTYPES[source])).tolist()
+
+    def test_fill_and_pad_values_keep_their_meaning(self):
+        for source in self.CONVERSIONS:
+            for target in self.CONVERSIONS:
+                with self.subTest(source=source, target=target):
+                    self.assertEqual(self.converted(source, target, self.FILL[source], self.PAD[source]),
+                                     [self.FILL[target], self.PAD[target]])
+
+    def test_values_that_are_no_date(self):
+        nan, inf = float('nan'), float('inf')
+        self.assertEqual(self.converted('epoch', 'tt2000', (nan,), (inf,)), [(self.TT2000_ILLEGAL,)] * 2)
+        self.assertEqual(self.converted('epoch16', 'tt2000', (nan, 0.), (inf, 0.)), [(self.TT2000_ILLEGAL,)] * 2)
+        self.assertEqual(self.converted('epoch', 'epoch16', (nan,)), [self.FILL['epoch16']])
+        self.assertEqual(self.converted('epoch16', 'epoch', (nan, 0.)), [self.FILL['epoch']])
+        self.assertEqual(self.converted('tt2000', 'epoch', (self.TT2000_ILLEGAL,)), [self.FILL['epoch']])
+
+    def test_dates_outside_datetime64(self):
+        for year in (1, 1500, 2280, 2500, 9999):
+            with self.subTest(year=year):
+                days = (datetime(year, 6, 7) - datetime(1, 1, 1)).days + 366
+                epoch, epoch16 = (days * 86400000. + 1.,), (days * 86400., 1e9)
+                self.assertEqual(self.converted('epoch', 'epoch16', epoch), [epoch16])
+                self.assertEqual(self.converted('epoch16', 'epoch', epoch16), [epoch])
+                self.assertEqual(self.converted('epoch', 'tt2000', epoch), [(self.TT2000_ILLEGAL,)])
+                self.assertEqual(self.converted('epoch16', 'tt2000', epoch16), [(self.TT2000_ILLEGAL,)])
+        for target in ('epoch', 'epoch16'):
+            times = self.CONVERSIONS[target](np.array([(8851933299307456789,)], dtype=self.DTYPES['tt2000']))
+            self.assertEqual(pycdfpp.to_time_string(times, '%Y-%m-%dT%H:%M:%S').tolist()[0][:23],
+                             b'2280-07-04T10:20:30.123')
+
+    def test_arrays_and_lists_give_the_same_tt2000(self):
+        ms = np.concatenate([np.random.default_rng(0).uniform(0, 1e14, 2000), [0., -1e31, 52e12 + .5]])
+        array = np.array([(v,) for v in ms], dtype=self.DTYPES['epoch'])
+        self.assertEqual([v for v, in pycdfpp.to_tt2000(array).tolist()],
+                         [t.nseconds for t in pycdfpp.to_tt2000([pycdfpp.epoch(v) for v in ms])])
+
+
 if __name__ == '__main__':
     unittest.main()

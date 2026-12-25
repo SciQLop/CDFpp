@@ -188,16 +188,6 @@ T to_cdf_time(const time_point_t auto& tp)
         throw std::runtime_error("Unsupported cdf time type");
 }
 
-template <typename T>
-T to_cdf_time(const cdf_time_t auto& in)
-{
-    using input_t = std::decay_t<decltype(in)>;
-    if constexpr (std::is_same_v<T, input_t>)
-        return in;
-    else
-        return to_cdf_time<T>(to_time_point(in));
-}
-
 // TT2000 needs the leap second table: it has a SIMD version. EPOCH and EPOCH16 need exact 64-bit
 // divisions, which AVX2 lacks, and are rarely written: they stay scalar, on threads.
 static inline void from_ns_from_1970(const std::span<const int64_t>& input, cdf_time_t auto* output)
@@ -379,6 +369,68 @@ inline utc_time to_utc_time(const tt2000_t& ep)
             + floor_div(constants::tt2000_offset, ns_in_s) - floor_div(leap, ns_in_s),
         floor_mod(ep.nseconds, ns_in_s) + floor_mod(constants::tt2000_offset, ns_in_s)
             - floor_mod(leap, ns_in_s));
+}
+
+namespace chrono::_impl
+{
+    inline int64_t one_to_ns_from_1970(const cdf_time_t auto& in)
+    {
+        int64_t ns;
+        scalar_to_ns_from_1970(std::span { &in, 1 }, &ns);
+        return ns;
+    }
+
+    template <typename T>
+    T one_from_ns_from_1970(int64_t ns)
+    {
+        if constexpr (std::is_same_v<T, tt2000_t>)
+            return ns_from_1970_to_tt2000(ns);
+        else if constexpr (std::is_same_v<T, epoch>)
+            return ns_from_1970_to_epoch(ns);
+        else
+            return ns_from_1970_to_epoch16(ns);
+    }
+
+    // For the values that ns since 1970 can't hold. Such dates become TT2000's illegal value, as
+    // with NASA's CDF_TT2000_from_UTC_EPOCH(16). EPOCH and EPOCH16 can hold them.
+    // simplify: TT2000 could hold the dates from 2262 to 2292.
+    template <typename T>
+    T from_utc_time(const utc_time& utc)
+    {
+        const bool is_date = utc.kind == time_kind::date, is_pad = utc.kind == time_kind::pad;
+        if constexpr (std::is_same_v<T, tt2000_t>)
+        {
+            return { is_pad ? tt2000_pad : utc.kind == time_kind::fill ? nat : tt2000_illegal };
+        }
+        else if constexpr (std::is_same_v<T, epoch>)
+        {
+            if (is_date)
+                return { static_cast<double>(utc.seconds * 1000 + utc.nanoseconds / 1'000'000)
+                    + constants::epoch_offset_miliseconds };
+            return { is_pad ? 0. : -1e31 };
+        }
+        else
+        {
+            if (is_date)
+                return { static_cast<double>(utc.seconds) + constants::epoch_offset_seconds,
+                    static_cast<double>(utc.nanoseconds) * 1000. };
+            return is_pad ? epoch16 { 0., 0. } : epoch16 { -1e31, -1e31 };
+        }
+    }
+}
+
+// Fill and pad values keep their meaning. to_time_point can't be used: it has no such values, and
+// clamps dates to 1677-2262.
+template <typename T>
+T to_cdf_time(const cdf_time_t auto& in)
+{
+    using namespace chrono::_impl;
+    if constexpr (std::is_same_v<T, std::decay_t<decltype(in)>>)
+        return in;
+    else if (const auto ns = one_to_ns_from_1970(in); ns != nat)
+        return one_from_ns_from_1970<T>(ns);
+    else
+        return from_utc_time<T>(to_utc_time(in));
 }
 
 // Proleptic Gregorian date of a day count since 1970-01-01, any sign (Howard Hinnant's

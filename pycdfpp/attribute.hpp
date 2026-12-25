@@ -228,11 +228,12 @@ data_t to_attr_data_entry(const std::string& values, CDF_Types data_type)
     }
 }
 
-// Text, complex numbers and objects would be stored as their raw bytes. CDF times ('V') hold the
-// number of their CDF type.
+// Text, complex numbers, objects and records would be stored as their raw bytes. CDF times are
+// records too, holding the number of their CDF type.
 inline void check_holds_numbers(const py::array& values, CDF_Types data_type)
 {
-    if (std::string_view { "biufV" }.find(values.dtype().kind()) == std::string_view::npos)
+    if (std::string_view { "biuf" }.find(values.dtype().kind()) == std::string_view::npos
+        and not(holds<tt2000_t>(values) or holds<epoch>(values) or holds<epoch16>(values)))
         throw std::invalid_argument { fmt::format("{} values must be numbers, got dtype '{}'",
             cdf_type_str(data_type), std::string(py::str(values.dtype()))) };
 }

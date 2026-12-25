@@ -344,29 +344,6 @@ template <typename time_t>
 }
 
 
-// As NASA's CDF_TT2000_from_UTC_EPOCH(16): special values keep their meaning (fill to fill, pad to
-// pad, NaN and infinities to illegal), and so do dates TT2000 can't hold here.
-[[nodiscard]] inline tt2000_t tt2000_from(const cdf_time_t auto& value)
-{
-    using namespace cdf::chrono::_impl;
-    switch (cdf::to_utc_time(value).kind)
-    {
-        case cdf::time_kind::fill:
-            return { nat };
-        case cdf::time_kind::pad:
-            return { tt2000_pad };
-        case cdf::time_kind::invalid:
-            return { tt2000_illegal };
-        case cdf::time_kind::date:
-            break;
-    }
-    const auto ns = ns_since_1970(value);
-    if (ns == nat)
-        return { tt2000_illegal };
-    return to_cdf_time<tt2000_t>(
-        std::chrono::time_point<std::chrono::system_clock> {} + std::chrono::nanoseconds(ns));
-}
-
 [[nodiscard]] inline py::list to_tt2000(const py_list_or_py_tuple auto& input)
 {
     static auto* tt2000_type_ptr = reinterpret_cast<PyTypeObject*>(py::type::of<tt2000_t>().ptr());
@@ -389,11 +366,15 @@ template <typename time_t>
                 }
                 else if (item_type == epoch_type_ptr)
                 {
-                    return py::cast(tt2000_from(*_details::cast<epoch>(item))).release().ptr();
+                    return py::cast(cdf::to_cdf_time<tt2000_t>(*_details::cast<epoch>(item)))
+                        .release()
+                        .ptr();
                 }
                 else if (item_type == epoch16_type_ptr)
                 {
-                    return py::cast(tt2000_from(*_details::cast<epoch16>(item))).release().ptr();
+                    return py::cast(cdf::to_cdf_time<tt2000_t>(*_details::cast<epoch16>(item)))
+                        .release()
+                        .ptr();
                 }
             }
             return nullptr;
@@ -428,13 +409,19 @@ template <cdf_time_t time_t>
     return true;
 }
 
+// Arrays read by np.load or pickle hold an equal dtype, but not the same object.
+template <cdf_time_t time_t>
+[[nodiscard]] inline bool holds(const py::array& values)
+{
+    const static auto dtype = py::dtype::of<time_t>();
+    const auto values_dtype = values.dtype();
+    return values_dtype.is(dtype) or values_dtype.equal(dtype);
+}
+
 template <typename time_t>
 [[nodiscard]] inline bool to_cdf_time_t(const py::array& values, time_t* const output)
 {
     const auto input = _details::c_contiguous(values);
-    const static auto tt2000_dtype = py::dtype::of<tt2000_t>();
-    const static auto epoch_dtype = py::dtype::of<epoch>();
-    const static auto epoch16_dtype = py::dtype::of<epoch16>();
     if (is_dt64(input))
     {
         if (is_dt64ns(input) || input.dtype().is(py::dtype::of<int64_t>())
@@ -451,19 +438,19 @@ template <typename time_t>
             return to_cdf_time_t<time_t>(py::array(input.attr("astype")("datetime64[ns]")), output);
         }
     }
-    if (input.dtype().is(tt2000_dtype))
+    if (holds<tt2000_t>(input))
     {
         auto view = _details::ranges::make_span<const tt2000_t>(input);
         py::gil_scoped_release release;
         return _to_cdf_time_t(view, output);
     }
-    if (input.dtype().is(epoch_dtype))
+    if (holds<epoch>(input))
     {
         auto view = _details::ranges::make_span<const epoch>(input);
         py::gil_scoped_release release;
         return _to_cdf_time_t(view, output);
     }
-    if (input.dtype().is(epoch16_dtype))
+    if (holds<epoch16>(input))
     {
         auto view = _details::ranges::make_span<const epoch16>(input);
         py::gil_scoped_release release;

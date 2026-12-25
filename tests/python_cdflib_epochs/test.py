@@ -190,6 +190,13 @@ class ToDatetime(SameAs):
                         with self.subTest(label, function=name, library=library.__module__), self.assertRaises(error):
                             getattr(library, name)(values)
 
+    def test_years_are_right_up_to_the_last_ones_shown(self):
+        cycle = 146097 * 86400000
+        epochs = np.random.default_rng(0).uniform(1e28, 1e29, 2000)
+        years = CDFepoch.breakdown(epochs)[:, 0]
+        for epoch, year in zip(epochs, years):
+            self.assertIn(int(year) // 400, (int(epoch) // cycle, 9999 // 400))
+
     def test_fill_and_pad_of_every_type_are_nat(self):
         for values in ([TT2000_FILL, TT2000_PAD], [-1e31, 0.0, np.nan], [complex(-1e31, -1e31), 0j]):
             with self.subTest(values=values):

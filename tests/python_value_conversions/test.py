@@ -4,6 +4,7 @@
 
 Values go through a save/load round trip, so what is checked is what a file holds."""
 import gc
+import io
 import os
 import unittest
 import warnings
@@ -255,9 +256,28 @@ class TimeEntries(unittest.TestCase):
                                      [reloaded(cdf)["v"].attributes["FILLVAL"].value[0]])
 
 
+    def test_fill_values_and_far_dates_of_another_type(self):
+        epochs = np.array([(-1e31,), (78894000000000.,)], pycdfpp.to_epoch(self.TIMES).dtype)
+        expected = [pycdfpp.epoch16(-1e31, -1e31), pycdfpp.epoch16(78894000000., 0.)]
+        self.assertEqual(attribute_entry(epochs, D.CDF_EPOCH16)[1].tolist(), expected)
+        self.assertEqual(variable_values(epochs, data_type=D.CDF_EPOCH16)[1].tolist(),
+                         [(v.seconds, v.picoseconds) for v in expected])
+
+    def test_times_read_from_numpy_files(self):
+        for data_type, convert in self.TYPES.items():
+            with self.subTest(data_type=data_type):
+                file = io.BytesIO()
+                np.save(file, convert(self.TIMES))
+                file.seek(0)
+                times = np.load(file)
+                np.testing.assert_array_equal(pycdfpp.to_datetime64(attribute_entry(times, data_type)[1].tolist()), self.TIMES)
+                np.testing.assert_array_equal(pycdfpp.to_datetime64(variable_values(times, data_type=data_type)[1]), self.TIMES)
+
+
 class RawBytesAreNotNumbers(unittest.TestCase):
     VALUES = {"text": np.array([b"abcdefgh"]), "complex": np.array([1 + 1j], "c8"),
-              "objects": np.array([1.5], object)}
+              "objects": np.array([1.5], object), "records": np.array([(1, 2)], [("a", "<i4"), ("b", "<i4")]),
+              "records of objects": np.array([(1.5,)], [("a", object)]), "void": np.zeros(1, "V8")}
 
     def test_variables_refuse_them(self):
         for label, values in self.VALUES.items():

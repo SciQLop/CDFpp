@@ -31,8 +31,11 @@ Unreleased
   ``ValueError``. They were stored as another date: ``-1e31`` as ``CDF_EPOCH`` gave 1838. Use
   :func:`pycdfpp.default_fill_value` for fill values. 64-bit integers are still nanoseconds since
   1970. CDF time arrays, like ``cdf["Epoch"].values[:1]``, now keep their date.
-* Variables and attributes of a numeric type refuse text, complex numbers and Python objects with a
-  ``ValueError``. Their raw bytes could be stored as numbers.
+* Converting arrays of CDF times to another CDF time type keeps fill and pad values, and dates
+  outside 1677-2262. They were stored as real dates: a ``CDF_TIME_TT2000`` fill value gave 1707 as
+  ``CDF_EPOCH``. As ``CDF_TIME_TT2000``, these dates become its illegal value, as for lists.
+* Variables and attributes of a numeric type refuse text, complex numbers, Python objects and
+  structured arrays with a ``ValueError``. Their raw bytes could be stored as numbers.
 * Saving records with a dimension of size 0, like ``np.zeros((5, 0))``, raises a ``ValueError``. It
   crashed. CDF has no such dimension.
 * Lists holding only empty strings, like ``[""]``, can be saved. It crashed.
