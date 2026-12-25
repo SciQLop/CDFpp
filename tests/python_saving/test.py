@@ -944,6 +944,32 @@ def has_valid_md5(data: bytes):
     return hashlib.md5(data[:-16]).digest() == data[-16:]
 
 
+class PycdfZeroSizeRecordsTest(unittest.TestCase):
+    """CDF has no dimension of size 0: such records read past the empty values."""
+
+    def test_records_without_values_are_refused(self):
+        for shape, compression in itertools.product(
+                ((5, 0), (1, 0), (5, 2, 0), (5, 0, 2)),
+                (pycdfpp.CompressionType.no_compression, pycdfpp.CompressionType.gzip_compression)):
+            with self.subTest(shape=shape, compression=compression), tempfile.TemporaryDirectory() as folder:
+                cdf = pycdfpp.CDF()
+                cdf.add_variable("no_values", np.zeros(shape), compression=compression)
+                path = os.path.join(folder, "x.cdf")
+                with open(path, "wb") as f:
+                    f.write(b"untouched")
+                for destination in ((), (path,)):
+                    with self.assertRaisesRegex(ValueError, "no_values"):
+                        pycdfpp.save(cdf, *destination)
+                self.assertEqual(open_bytes(path), b"untouched")
+
+    def test_variables_without_records_are_saved(self):
+        for shape in ((0,), (0, 3), (0, 0), (0, 0, 3)):
+            with self.subTest(shape=shape):
+                cdf = pycdfpp.CDF()
+                cdf.add_variable("x", np.zeros(shape))
+                self.assertEqual(pycdfpp.load(pycdfpp.save(cdf))["x"].shape, shape)
+
+
 class PycdfLeapSecondLastUpdatedTest(unittest.TestCase):
     def test_a_new_cdf_gets_the_library_date(self):
         self.assertEqual(pycdfpp.CDF().leap_second_last_updated, 20170101)

@@ -30,6 +30,9 @@ _PAD = (0, 1, 1, 0, 0, 0, 0, 0, 0, 0)
 _LAST_DATETIME64_NS_DAY = np.datetime64("2262-04-11", "D")
 _MS_FROM_YEAR_0_TO_1970 = 62167219200000
 _S_FROM_YEAR_0_TO_1970 = 62167219200
+_YEAR_10000_MS = 315569520000000.0  # CDF_EPOCH of the first date pycdfpp shows as the fill date
+_MS_IN_400_YEARS = 146097 * 86400000.0  # the Gregorian calendar repeats after 400 years
+_MAX_EPOCH_MS = 1e29  # the years of later ones don't fit in 64 bits
 _UNIX_TT2000_FILL = 253402300799.999  # 9999-12-31T23:59:59.999, the fill date
 # pycdfpp's numpy record types for raw CDF time values
 _RECORDS = {
@@ -38,8 +41,9 @@ _RECORDS = {
     np.dtype(np.complex128): np.dtype([("seconds", "<f8"), ("picoseconds", "<f8")]),
 }
 _KIND = {np.dtype(np.int64): "tt2000", np.dtype(np.float64): "epoch", np.dtype(np.complex128): "epoch16"}
-# Columns of each field in pycdfpp's "%Y%m%d%H%M%S" text: YYYYMMDDHHMMSS.mmmuuunnn
-_TEXT_COLUMNS = ((0, 4), (4, 6), (6, 8), (8, 10), (10, 12), (12, 14), (15, 18), (18, 21), (21, 24))
+# Columns of each field in pycdfpp's "%Y%m%d%H%M%S" text, YYYYMMDDHHMMSS.mmmuuunnn, and their digits' weights
+_TEXT_COLUMNS = tuple((a, b, 10 ** np.arange(b - a - 1, -1, -1)) for a, b in (
+    (0, 4), (4, 6), (6, 8), (8, 10), (10, 12), (12, 14), (15, 18), (18, 21), (21, 24)))
 # How many of each field make one of the field before it: day..picosecond
 _UNITS_PER_PREVIOUS = (None, None, None, 24, 60, 60, 1000, 1000, 1000, 1000)
 _ENCODINGS = {
@@ -85,10 +89,28 @@ def _kind_of(values, error, message):
 
 
 def _utc_fields(values, dtype):
-    """(N, 9) year..nanosecond of CDF time values, as pycdfpp writes them (fill: 9999-12-31...)."""
+    """(N, 9) year..nanosecond of CDF time values. Fill values give 9999-12-31T23:59:59.999999999."""
+    values = np.asarray(values, dtype=dtype).reshape(-1)
+    if dtype == np.float64:
+        after_9999 = (values >= _YEAR_10000_MS) & (values < _MAX_EPOCH_MS)
+        if after_9999.any():
+            return _fields_after_9999(values, after_9999)
+    return _written_fields(values, dtype)
+
+
+def _fields_after_9999(epochs, after_9999):
+    """pycdfpp writes years with 4 digits: later dates are moved back by a multiple of 400 years."""
+    moved = np.where(after_9999, np.fmod(epochs, _MS_IN_400_YEARS), epochs)
+    cycles = np.where(after_9999, np.rint((epochs - moved) / _MS_IN_400_YEARS), 0)
+    fields = _written_fields(moved, epochs.dtype)
+    fields[:, 0] += 400 * cycles.astype(np.int64)
+    return fields
+
+
+def _written_fields(values, dtype):
     text = pycdfpp.to_time_string(_as_records(values, dtype), "%Y%m%d%H%M%S")
     digits = np.frombuffer(text.tobytes(), dtype=np.uint8).reshape(len(text), -1).astype(np.int64) - ord("0")
-    return np.stack([digits[:, a:b] @ 10 ** np.arange(b - a - 1, -1, -1) for a, b in _TEXT_COLUMNS], axis=-1)
+    return np.stack([digits[:, a:b] @ weights for a, b, weights in _TEXT_COLUMNS], axis=-1)
 
 
 @functools.cache
@@ -186,6 +208,8 @@ def _to_unixtime(fields):
 def _check_unixtime_years(fields):
     if np.any(fields[:, 0] < 1):
         raise ValueError("year 0 is out of range")
+    if np.any(fields[:, 0] > 9999):
+        raise ValueError(f"year must be in 1..9999, not {fields[:, 0].max()}")
 
 
 def _check_only_fill_and_pad_are_nat(nat_values):

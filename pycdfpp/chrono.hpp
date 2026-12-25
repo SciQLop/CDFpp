@@ -143,19 +143,6 @@ template <typename time_t>
         return "datetime64[s]";
 }
 
-template <typename time_t>
-[[nodiscard]] inline py::object to_datetime64(const py::array_t<time_t>& input)
-{
-    constexpr auto dtype = time_t_to_dtype<time_t>();
-    if (input.ndim() > 0)
-    {
-        auto result = _details::ranges::transform<py::array, time_t, int64_t>(input,
-            static_cast<void (*)(const std::span<time_t>&, int64_t* const)>(to_datetime64<time_t>));
-        return result.attr("view")(dtype);
-    }
-    return py::array_t<int64_t>().attr("view")(dtype);
-}
-
 // The conversion arrays use: exact, and NaT for fill and pad values and for dates that
 // datetime64[ns] can't hold. (cdf::to_time_point clamps to int64 ns since 1970 instead.)
 [[nodiscard]] inline int64_t ns_since_1970(const cdf_time_t auto& value)
@@ -172,6 +159,16 @@ template <typename time_t>
     constexpr auto dtype = time_t_to_dtype<time_t>();
     int64_t v = ns_since_1970(input);
     return py::array(py::dtype(dtype), {}, {}, &v);
+}
+
+template <typename time_t>
+[[nodiscard]] inline py::object to_datetime64(const py::array_t<time_t>& input)
+{
+    if (input.ndim() == 0)
+        return to_datetime64(*input.data());
+    auto result = _details::ranges::transform<py::array, time_t, int64_t>(input,
+        static_cast<void (*)(const std::span<time_t>&, int64_t* const)>(to_datetime64<time_t>));
+    return result.attr("view")(time_t_to_dtype<time_t>());
 }
 
 [[nodiscard]] inline int64_t to_datetime64(const PyObject* dt)
@@ -265,13 +262,15 @@ template <typename time_t>
 }
 
 template <typename time_t>
-[[nodiscard]] inline py::list to_datetime(const py::array_t<time_t>& input)
+[[nodiscard]] inline py::object to_datetime(const py::array_t<time_t>& input)
 {
+    if (input.ndim() == 0)
+        return to_datetime(*input.data());
     return _details::ranges::transform<py::list, time_t>(
         input, static_cast<PyObject* (*)(const time_t)>(_details::to_datetime<time_t>));
 }
 
-[[nodiscard]] inline py::list to_datetime(const py::array& input)
+[[nodiscard]] inline py::object to_datetime(const py::array& input)
 {
     if (!is_dt64ns(input))
     {
@@ -279,6 +278,8 @@ template <typename time_t>
             fmt::format("to_datetime requires a datetime64[ns] array, got dtype '{}'",
                 std::string(input.dtype().attr("str").cast<std::string>())));
     }
+    if (input.ndim() == 0)
+        return py::list(to_datetime(py::array(input.attr("reshape")(1))))[0];
     return _details::ranges::transform<py::list, int64_t>(
         input, static_cast<PyObject* (*)(int64_t)>(_details::to_datetime));
 }
@@ -866,13 +867,13 @@ auto def_to_dt64_conversion_functions(auto& mod)
 auto def_to_datetime_conversion_functions(auto& mod)
 {
 
-    mod.def("to_datetime", static_cast<py::list (*)(const py::array_t<epoch>&)>(to_datetime<epoch>),
+    mod.def("to_datetime", static_cast<py::object (*)(const py::array_t<epoch>&)>(to_datetime<epoch>),
         py::arg { "values" }.noconvert());
     mod.def("to_datetime",
-        static_cast<py::list (*)(const py::array_t<epoch16>&)>(to_datetime<epoch16>),
+        static_cast<py::object (*)(const py::array_t<epoch16>&)>(to_datetime<epoch16>),
         py::arg { "values" }.noconvert());
     mod.def("to_datetime",
-        static_cast<py::list (*)(const py::array_t<tt2000_t>&)>(to_datetime<tt2000_t>),
+        static_cast<py::object (*)(const py::array_t<tt2000_t>&)>(to_datetime<tt2000_t>),
         py::arg { "values" }.noconvert());
 
     mod.def("to_datetime", static_cast<py::list (*)(const py::tuple&)>(to_datetime),
@@ -881,7 +882,7 @@ auto def_to_datetime_conversion_functions(auto& mod)
         py::arg { "values" }.noconvert());
 
 
-    mod.def("to_datetime", static_cast<py::list (*)(const py::array&)>(to_datetime));
+    mod.def("to_datetime", static_cast<py::object (*)(const py::array&)>(to_datetime));
 
     mod.def("to_datetime", static_cast<py::object (*)(const epoch&)>(to_datetime<epoch>),
         py::arg { "value" });

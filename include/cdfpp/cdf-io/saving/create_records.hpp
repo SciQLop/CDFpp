@@ -343,6 +343,9 @@ namespace saving
     {
         for (const auto& [name, original] : cdf.variables)
         {
+            if (original.len() and original.bytes() == 0)
+                throw std::invalid_argument { fmt::format(
+                    "The records of '{}' hold no value: a CDF dimension can't have size 0", name) };
             const auto& variable = in_utf8(original, svg_ctx.utf8_variables);
             int32_t index = std::size(svg_ctx.body.variables);
             auto& var_ctx = svg_ctx.body.variables.emplace_back(
