@@ -93,8 +93,11 @@ struct parsing_context_t
 template <typename version_t, typename buffer_t>
 std::size_t record_size_at(const buffer_t& buffer, std::size_t offset)
 {
-    return static_cast<std::size_t>(endianness::decode<endianness::big_endian_t,
-        cdf_offset_field_t<version_t>>(buffer.data() + offset));
+    const std::uint64_t size = endianness::decode<endianness::big_endian_t,
+        cdf_offset_field_t<version_t>>(buffer.data() + offset);
+    // On 32-bit platforms, a size too big for them must not become a small one.
+    return static_cast<std::size_t>(
+        std::min<std::uint64_t>(size, std::numeric_limits<std::size_t>::max()));
 }
 
 template <typename version_t>

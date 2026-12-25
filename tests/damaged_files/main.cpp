@@ -1,11 +1,14 @@
 // Damaged files must give an error, or the values that can still be read: never a crash, an
 // endless loop, or memory the file doesn't hold. Run with the sanitizers to catch the last one.
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <new>
 #include <optional>
 #include <random>
 #include <string>
@@ -17,6 +20,40 @@
 #include "cdfpp/cdf-io/cdf-io.hpp"
 #include "cdfpp/cdf-io/debug/record_stream.hpp"
 #include "tests_config.hpp"
+
+namespace
+{
+std::atomic<std::size_t> biggest_allocation = 0;
+}
+
+// All the forms that end in the deletes below are replaced: the sanitizers check that they match.
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept
+{
+    biggest_allocation = std::max(biggest_allocation.load(), size);
+    return std::malloc(size ? size : 1);
+}
+
+void* operator new(std::size_t size)
+{
+    if (void* const memory = operator new(size, std::nothrow))
+        return memory;
+    throw std::bad_alloc {};
+}
+
+void operator delete(void* memory) noexcept
+{
+    std::free(memory);
+}
+
+void operator delete(void* memory, std::size_t) noexcept
+{
+    std::free(memory);
+}
+
+void operator delete(void* memory, const std::nothrow_t&) noexcept
+{
+    std::free(memory);
+}
 
 namespace
 {
@@ -42,8 +79,10 @@ namespace field
     }
     namespace VDR
     {
+        constexpr std::size_t DataType = 20;
         constexpr std::size_t MaxRec = 24;
         constexpr std::size_t VXRhead = 28;
+        constexpr std::size_t NumElems = 64;
         constexpr std::size_t zNumDims = 340;
         constexpr std::size_t zDimSizes = 344;
     }
@@ -199,8 +238,9 @@ TEST_CASE("Files too short for a CDF are not CDF files", "[damaged]")
 TEST_CASE("A record outside the file gives an error", "[damaged]")
 {
     const auto file = small_file();
-    for (const std::uint64_t offset : { std::size(file) - 4, std::size(file), std::size(file) + 1,
-             std::size_t { 1 } << 40, ~std::size_t { 0 } - 4, ~std::size_t { 0 } })
+    const std::uint64_t file_size = std::size(file);
+    for (const std::uint64_t offset : { file_size - 4, file_size, file_size + 1,
+             std::uint64_t { 1 } << 40, ~std::uint64_t { 0 } - 4, ~std::uint64_t { 0 } })
     {
         CAPTURE(offset);
         REQUIRE(gives_an_error(with(file, CDR_offset + field::CDR::GDRoffset, offset)));
@@ -215,8 +255,8 @@ TEST_CASE("A record size that can't be true gives an error", "[damaged]")
 {
     const auto file = small_file();
     for (const auto type : { CDR, GDR, ADR, AgrEDR, AzEDR, zVDR, VXR, VVR })
-        for (const std::uint64_t size : { std::size_t { 0 }, std::size_t { 11 },
-                 std::size_t { 1 } << 40, ~std::size_t { 0 } })
+        for (const std::uint64_t size : { std::uint64_t { 0 }, std::uint64_t { 11 },
+                 std::uint64_t { 1 } << 40, ~std::uint64_t { 0 } })
         {
             CAPTURE(static_cast<int>(type), size);
             REQUIRE(gives_an_error(with(file, offset_of(file, type) + field::record_size, size)));
@@ -298,6 +338,25 @@ TEST_CASE("Values shorter than their index declares give an error", "[damaged]")
         const auto file = small_file(gzip_compression);
         const auto data = offset_of(file, CVVR) + field::CVVR::data;
         REQUIRE(gives_an_error(with<std::uint32_t>(file, data + 12, 0xdeadbeef)));
+    }
+}
+
+TEST_CASE("Opening a file doesn't allocate the text it declares", "[damaged]")
+{
+    const auto file = small_file();
+    const auto vdr = offset_of(file, zVDR);
+    auto text = with(file, vdr + field::VDR::DataType,
+        static_cast<std::int32_t>(cdf::CDF_Types::CDF_CHAR));
+    text = with<std::int32_t>(text, vdr + field::VDR::NumElems, 0x7fffffff);
+    for (const std::int32_t last_record : { -1, 0 })
+    {
+        CAPTURE(last_record);
+        const auto damaged = with(text, vdr + field::VDR::MaxRec, last_record);
+        biggest_allocation = 0;
+        const auto cdf = cdf::io::load(damaged, true, true);
+        const std::size_t biggest = biggest_allocation;
+        REQUIRE(cdf.has_value());
+        REQUIRE(biggest < 1'000'000);
     }
 }
 

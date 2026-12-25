@@ -372,24 +372,6 @@ namespace
         fill(next, record_count);
     }
 
-    template <typename VDR_t, typename stream_t>
-    data_t load_var_data(stream_t& stream, const VDR_t& vdr, const std::size_t record_size,
-        const uint32_t record_count, const cdf_compression_type compression_type,
-        const missing_records_t& missing)
-    {
-        const auto data_len = checked_product(record_count, record_size);
-        using version_t = typename VDR_t::cdf_version_t;
-        data_t data = new_data_container(data_len, vdr.DataType);
-        if (data_len == 0)
-            return data;
-        auto blocks = list_var_blocks<version_t>(stream, static_cast<std::size_t>(vdr.VXRhead));
-        load_blocks<version_t>(
-            stream, blocks, data.bytes_ptr(), data_len, record_size, compression_type);
-        auto stored = records_of(blocks);
-        fill_missing_records(data.bytes_ptr(), record_count, record_size, stored, missing);
-        return data;
-    }
-
     // CDF User's Guide, table 2.8 "Default Pad Values", in native byte order.
     inline std::vector<char> default_pad_value(CDF_Types type, std::size_t num_elements)
     {
@@ -455,6 +437,29 @@ namespace
         return value;
     }
 
+    template <typename VDR_t, typename stream_t>
+    data_t load_var_data(stream_t& stream, const VDR_t& vdr, const std::size_t record_size,
+        const uint32_t record_count, const cdf_compression_type compression_type,
+        missing_records_t missing, cdf_encoding encoding)
+    {
+        const auto data_len = checked_product(record_count, record_size);
+        using version_t = typename VDR_t::cdf_version_t;
+        data_t data = new_data_container(data_len, vdr.DataType);
+        if (data_len == 0)
+            return data;
+        auto blocks = list_var_blocks<version_t>(stream, static_cast<std::size_t>(vdr.VXRhead));
+        load_blocks<version_t>(
+            stream, blocks, data.bytes_ptr(), data_len, record_size, compression_type);
+        // Only now: a damaged file can declare a text of 2 GB, and blocks that can't hold it.
+        if (missing.value.empty())
+            missing.value = to_file_byte_order(
+                default_pad_value(vdr.DataType, static_cast<std::size_t>(vdr.NumElems)),
+                vdr.DataType, encoding);
+        auto stored = records_of(blocks);
+        fill_missing_records(data.bytes_ptr(), record_count, record_size, stored, missing);
+        return data;
+    }
+
     template <typename VDR_t>
     [[nodiscard]] std::size_t element_size_of(const VDR_t& vdr)
     {
@@ -479,7 +484,7 @@ namespace
     }
 
     // FILLVAL when the variable has one of its own type (NASA's library since 3.8), else the pad
-    // value the file declares, else the default pad value of the type.
+    // value the file declares, else nothing: load_var_data takes the default of the type.
     template <typename VDR_t>
     missing_records_t missing_records_for(const VDR_t& vdr,
         const cdf_map<std::string, VariableAttribute>& attributes, cdf_encoding encoding)
@@ -497,12 +502,6 @@ namespace
         else if (declares_pad_value(vdr))
         {
             missing.value.assign(std::cbegin(vdr.PadValues), std::cend(vdr.PadValues));
-        }
-        else
-        {
-            missing.value = to_file_byte_order(
-                default_pad_value(vdr.DataType, static_cast<std::size_t>(vdr.NumElems)),
-                vdr.DataType, encoding);
         }
         return missing;
     }
@@ -542,7 +541,7 @@ namespace
         {
             return load_values<false>(
                 load_var_data(this->p_stream, this->p_vdr, this->p_record_size,
-                    this->p_record_count, p_compression, p_missing),
+                    this->p_record_count, p_compression, p_missing, p_encoding),
                 this->p_encoding);
         }
 
@@ -628,7 +627,7 @@ namespace
                         return common::add_variable(cdf, vdr.Name.value, vdr.Num,
                             load_values<false>(
                                 load_var_data(context.buffer, vdr, record_size, record_count,
-                                    compression_type, missing),
+                                    compression_type, missing, context.encoding()),
                                 context.encoding()),
                             std::move(shape), is_nrv, is_zvariable);
                     }();
