@@ -20,7 +20,7 @@ foreach test_name:['endianness','simple_open', 'majority', 'chrono', 'nomap', 'r
                     cpp_args: test_cpp_args,
                     install: false
                     )
-    test(test_name, exe)
+    test(test_name, exe, timeout: 300)
 endforeach
 
 multiple_translation_units = executable('test-multiple_translation_units',

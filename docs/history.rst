@@ -48,6 +48,9 @@ Unreleased
   sizes or counts, records linked in a loop and compressed values that can't be decompressed could
   crash the program, hang it, or give wrong values. A damaged record count can still ask for a lot
   of memory when the values are read.
+* Opening a file no longer allocates the longest text it declares: 808 bytes could take 4 GB.
+* Builds that use zlib instead of libdeflate, unlike the wheels, handle compressed data over 4 GB.
+  Only its first part was saved or read, without an error.
 * Files of CDF 2.4 or older that a newer CDF library has updated can always be read. Some raised.
 
 0.20.0 (2026-11-04)
