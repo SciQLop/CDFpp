@@ -377,6 +377,7 @@ std::pair<data_t, typename Variable::shape_t> _set_var_data_t(const py::array& v
         }
         else
         {
+            check_holds_numbers(values, cdf_type);
             return _numeric_to_nd_data_t<cdf_type>(values);
         }
     }

@@ -436,7 +436,8 @@ inline void _analyze_collection_impl(
     _analyze_collection_impl(input, result);
     result.is_empty = py::len(input) == 0;
     if (has_string(result.inferred_type.inferred_type))
-        result.shape.push_back(result.inferred_type.string_length);
+        // As numpy does: a CDF dimension can't have size 0.
+        result.shape.push_back(std::max(std::size_t { 1 }, result.inferred_type.string_length));
     result.inferred_cdf_type = to_cdf_type(result.inferred_type);
     return result;
 }

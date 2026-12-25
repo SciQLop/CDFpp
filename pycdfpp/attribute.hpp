@@ -43,6 +43,7 @@ using cpp_utils::containers::no_init_vector;
 
 #include <cdfpp/cdf-repr.hpp>
 
+#include "chrono.hpp"
 #include "collections.hpp"
 #include "repr.hpp"
 
@@ -227,16 +228,33 @@ data_t to_attr_data_entry(const std::string& values, CDF_Types data_type)
     }
 }
 
-template <typename T>
-data_t _time_to_data_t(const py::buffer& buffer)
+// Text, complex numbers and objects would be stored as their raw bytes. CDF times ('V') hold the
+// number of their CDF type.
+inline void check_holds_numbers(const py::array& values, CDF_Types data_type)
 {
-    py::buffer_info info = buffer.request();
-    if (info.ndim != 1)
+    if (std::string_view { "biufV" }.find(values.dtype().kind()) == std::string_view::npos)
+        throw std::invalid_argument { fmt::format("{} values must be numbers, got dtype '{}'",
+            cdf_type_str(data_type), std::string(py::str(values.dtype()))) };
+}
+
+template <CDF_Types data_type>
+data_t _time_to_data_t(const py::array& array)
+{
+    using T = from_cdf_type_t<data_type>;
+    if (array.ndim() != 1)
         throw std::invalid_argument { fmt::format(
-            "Attribute time values must be 1-D, got ndim={}", info.ndim) };
-    no_init_vector<T> values(info.size);
-    std::transform(reinterpret_cast<uint64_t*>(info.ptr),
-        reinterpret_cast<uint64_t*>(info.ptr) + info.size, std::begin(values),
+            "Attribute time values must be 1-D, got ndim={}", array.ndim()) };
+    no_init_vector<T> values(array.size());
+    if (to_cdf_time_t(array, values.data()))
+        return data_t { std::move(values) };
+    const auto kind = array.dtype().kind();
+    if ((kind != 'i' and kind != 'u') or array.itemsize() != sizeof(uint64_t))
+        throw std::invalid_argument { fmt::format(
+            "{} values can't be made from dtype '{}': give datetime, numpy.datetime64 or CDF time "
+            "values, or 64-bit integers for nanoseconds since 1970",
+            cdf_type_str(data_type), std::string(py::str(array.dtype()))) };
+    const auto* ns_since_1970 = static_cast<const uint64_t*>(array.data());
+    std::transform(ns_since_1970, ns_since_1970 + array.size(), std::begin(values),
         [](const uint64_t& value)
         {
             return to_cdf_time<T>(std::chrono::high_resolution_clock::time_point {
@@ -252,9 +270,10 @@ data_t time_to_data_t(const std::vector<T>& values)
 }
 
 template <CDF_Types data_type>
-data_t _numeric_to_data_t(const py::buffer& buffer)
+data_t _numeric_to_data_t(const py::array& array)
 {
-    py::buffer_info info = buffer.request();
+    check_holds_numbers(array, data_type);
+    py::buffer_info info = array.request();
     if (info.ndim != 1)
         throw std::invalid_argument { fmt::format(
             "Attribute numeric values must be 1-D, got ndim={}", info.ndim) };
@@ -269,16 +288,16 @@ data_t _numeric_to_data_t(const py::buffer& buffer)
 }
 
 template <CDF_Types data_type>
-data_t to_attr_data_entry(const py::buffer& buffer)
+data_t to_attr_data_entry(const py::array& array)
 {
     if constexpr (data_type == cdf::CDF_Types::CDF_EPOCH or data_type == cdf::CDF_Types::CDF_EPOCH16
         or data_type == cdf::CDF_Types::CDF_TIME_TT2000)
     {
-        return _time_to_data_t<from_cdf_type_t<data_type>>(buffer);
+        return _time_to_data_t<data_type>(array);
     }
     else
     {
-        return _numeric_to_data_t<data_type>(buffer);
+        return _numeric_to_data_t<data_type>(array);
     }
 }
 

@@ -27,6 +27,18 @@ Unreleased
   library's date instead. ``CDF.leap_second_last_updated`` gives it, read-only.
 * Saving a variable created without values, as ``add_variable("x")`` does, no longer reads out
   of bounds.
+* Attributes and pad values of a CDF time type refuse numbers that aren't times with a
+  ``ValueError``. They were stored as another date: ``-1e31`` as ``CDF_EPOCH`` gave 1838. Use
+  :func:`pycdfpp.default_fill_value` for fill values. 64-bit integers are still nanoseconds since
+  1970. CDF time arrays, like ``cdf["Epoch"].values[:1]``, now keep their date.
+* Variables and attributes of a numeric type refuse text, complex numbers and Python objects with a
+  ``ValueError``. Their raw bytes could be stored as numbers.
+* Saving records with a dimension of size 0, like ``np.zeros((5, 0))``, raises a ``ValueError``. It
+  crashed. CDF has no such dimension.
+* Lists holding only empty strings, like ``[""]``, can be saved. It crashed.
+* :func:`pycdfpp.to_datetime64` and :func:`pycdfpp.to_datetime` convert 0-d arrays. The first gave an
+  empty array.
+* ``pycdfpp.cdflib``: dates after the year 9999 are no longer shown as the fill date.
 
 0.20.0 (2026-11-04)
 -------------------

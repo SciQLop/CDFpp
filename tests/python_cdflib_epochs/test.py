@@ -172,6 +172,24 @@ class ToDatetime(SameAs):
                 with self.assertRaises(OverflowError):
                     CDFepoch.to_datetime(values)
 
+    def test_years_after_9999_are_real_dates(self):
+        year_10000 = REF.compute_epoch([10000, 1, 1, 0, 0, 0, 0])
+        year_12345 = REF.compute_epoch([12345, 6, 7, 8, 9, 10, 11])
+        cases = {"first": year_10000, "last before": year_10000 - 1, "fraction of ms": year_12345 + 0.25,
+                 "far": 1e16, "farther": 1e18, "mixed": np.array([year_10000, 0.0, -1e31, 63e12, year_12345]),
+                 "leap day": REF.compute_epoch([12000, 2, 29, 23, 59, 59, 999]),
+                 "epoch16": complex(year_12345 // 1000, 123456789012.0),
+                 "epoch16 mixed": np.array([complex(year_10000 / 1000, 5e11), complex(-1e31, -1e31), 0j])}
+        for label, values in cases.items():
+            for name in ("breakdown", "encode"):
+                with self.subTest(label, function=name):
+                    np.testing.assert_array_equal(getattr(CDFepoch, name)(values), getattr(REF, name)(values))
+            if label != "last before":
+                for name, error in (("to_datetime", OverflowError), ("unixtime", ValueError)):
+                    for library in (REF, CDFepoch):
+                        with self.subTest(label, function=name, library=library.__module__), self.assertRaises(error):
+                            getattr(library, name)(values)
+
     def test_fill_and_pad_of_every_type_are_nat(self):
         for values in ([TT2000_FILL, TT2000_PAD], [-1e31, 0.0, np.nan], [complex(-1e31, -1e31), 0j]):
             with self.subTest(values=values):

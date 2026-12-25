@@ -206,6 +206,84 @@ class ExplicitTypes(unittest.TestCase):
                     pycdfpp.CDF().add_variable("v", np.ones(3, dtype=dtype), data_type=data_type, copy=False)
 
 
+class TimeEntries(unittest.TestCase):
+    """Attribute entries and pad values of a CDF time type."""
+    TYPES = {D.CDF_TIME_TT2000: pycdfpp.to_tt2000, D.CDF_EPOCH: pycdfpp.to_epoch, D.CDF_EPOCH16: pycdfpp.to_epoch16}
+    TIMES = T0 + np.arange(3) * np.timedelta64(1, "D")
+
+    def pad_value(self, value, data_type):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable("v", self.TIMES, data_type=data_type, pad_value=value)
+        return reloaded(cdf)["v"].pad_value
+
+    def test_numbers_that_are_not_times_are_refused(self):
+        numbers = (np.array([-1e31]), np.array([1.5], "f4"), np.array([1, 2, 3], "i4"), np.array([1], "u1"),
+                   np.array([True]), np.array([1j]), np.array([1j], "c8"), [1.5])
+        for data_type in self.TYPES:
+            for values in numbers:
+                with self.subTest(data_type=data_type, values=values):
+                    with self.assertRaisesRegex(ValueError, data_type.name):
+                        attribute_entry(values, data_type)
+                    with self.assertRaises(ValueError):
+                        self.pad_value(np.asarray(values)[0], data_type)
+
+    def test_64_bit_integers_are_nanoseconds_since_1970(self):
+        for data_type in self.TYPES:
+            for values in (self.TIMES.astype(np.int64), self.TIMES.astype(np.uint64), self.TIMES.astype(np.int64).tolist()):
+                with self.subTest(data_type=data_type, values=type(values)):
+                    stored, entry = attribute_entry(values, data_type)
+                    self.assertEqual(stored, data_type)
+                    np.testing.assert_array_equal(pycdfpp.to_datetime64(entry.tolist()), self.TIMES)
+
+    def test_cdf_time_records_keep_their_instant(self):
+        for data_type in self.TYPES:
+            for source, convert in self.TYPES.items():
+                with self.subTest(data_type=data_type, source=source):
+                    stored, entry = attribute_entry(convert(self.TIMES), data_type)
+                    self.assertEqual(stored, data_type)
+                    np.testing.assert_array_equal(pycdfpp.to_datetime64(entry.tolist()), self.TIMES)
+
+    def test_fill_and_pad_records_are_kept(self):
+        for data_type in self.TYPES:
+            for value in (pycdfpp.default_fill_value(data_type), pycdfpp.default_pad_value(data_type)):
+                with self.subTest(data_type=data_type, value=value):
+                    cdf = pycdfpp.CDF()
+                    cdf.add_variable("v", self.TIMES, data_type=data_type).add_attribute("FILLVAL", value)
+                    record = np.array([tuple(getattr(value, f) for f in cdf["v"].values.dtype.names)],
+                                      cdf["v"].values.dtype)
+                    self.assertEqual(attribute_entry(record, data_type)[1].tolist(),
+                                     [reloaded(cdf)["v"].attributes["FILLVAL"].value[0]])
+
+
+class RawBytesAreNotNumbers(unittest.TestCase):
+    VALUES = {"text": np.array([b"abcdefgh"]), "complex": np.array([1 + 1j], "c8"),
+              "objects": np.array([1.5], object)}
+
+    def test_variables_refuse_them(self):
+        for label, values in self.VALUES.items():
+            for options in ({}, {"data_type": D.CDF_DOUBLE}, {"data_type": D.CDF_DOUBLE, "force": True}):
+                with self.subTest(label, **options):
+                    cdf = pycdfpp.CDF()
+                    cdf.add_variable("v", np.zeros((1, 8) if label == "text" else 1))
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", DeprecationWarning)
+                        with self.assertRaises(ValueError):
+                            cdf["v"].set_values(values, **options)
+                    self.assertFalse(cdf["v"].values.any())
+
+    def test_attributes_refuse_them(self):
+        for label, values in self.VALUES.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                attribute_entry(values, D.CDF_DOUBLE)
+
+    def test_cdf_times_can_still_be_stored_as_their_raw_numbers(self):
+        for convert, data_type, dtype in ((pycdfpp.to_tt2000, D.CDF_INT8, "i8"), (pycdfpp.to_epoch, D.CDF_DOUBLE, "f8")):
+            with self.subTest(data_type=data_type):
+                times = convert(np.array([T0]))
+                np.testing.assert_array_equal(variable_values(times, data_type=data_type)[1], times.view(dtype))
+                np.testing.assert_array_equal(attribute_entry(times, data_type)[1], times.view(dtype))
+
+
 class InferredTypes(unittest.TestCase):
     """Without a CDF type, pycdfpp picks one that holds every value, or raises."""
 
@@ -257,6 +335,15 @@ class InferredTypes(unittest.TestCase):
     def test_tuples_are_lists(self):
         self.assertEqual(attribute_entry((1, 2))[1].tolist(), attribute_entry([1, 2])[1].tolist())
         self.assertEqual(variable_attribute((1.5, 2.5))[1].tolist(), [1.5, 2.5])
+
+    def test_lists_of_empty_strings_are_stored_like_arrays(self):
+        for values in ([""], ["", ""], [["", ""], ["", ""]]):
+            for options in ({}, {"data_type": D.CDF_CHAR}, {"is_nrv": True}):
+                with self.subTest(values=values, **options):
+                    from_list, from_array = (variable_values(v, **options) for v in (values, np.array(values)))
+                    self.assertEqual(from_list[0], from_array[0])
+                    self.assertEqual(from_list[1].shape, from_array[1].shape)
+                    np.testing.assert_array_equal(from_list[1], from_array[1])
 
     def test_zero_dimension_array(self):
         with self.assertRaisesRegex(ValueError, "dimension"):
