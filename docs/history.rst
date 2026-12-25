@@ -35,7 +35,9 @@ Unreleased
   outside 1677-2262. They were stored as real dates: a ``CDF_TIME_TT2000`` fill value gave 1707 as
   ``CDF_EPOCH``. As ``CDF_TIME_TT2000``, these dates become its illegal value, as for lists.
 * Variables and attributes of a numeric type refuse text, complex numbers, Python objects and
-  structured arrays with a ``ValueError``. Their raw bytes could be stored as numbers.
+  structured arrays with a ``ValueError``. Their raw bytes could be stored as numbers. CDF time
+  arrays are only accepted by the type of their raw number: ``CDF_INT8`` for ``CDF_TIME_TT2000``,
+  ``CDF_DOUBLE`` or ``CDF_REAL8`` for ``CDF_EPOCH``.
 * Saving records with a dimension of size 0, like ``np.zeros((5, 0))``, raises a ``ValueError``. It
   crashed. CDF has no such dimension.
 * Lists holding only empty strings, like ``[""]``, can be saved. It crashed.

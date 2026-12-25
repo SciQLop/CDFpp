@@ -303,6 +303,14 @@ class RawBytesAreNotNumbers(unittest.TestCase):
                 np.testing.assert_array_equal(variable_values(times, data_type=data_type)[1], times.view(dtype))
                 np.testing.assert_array_equal(attribute_entry(times, data_type)[1], times.view(dtype))
 
+    def test_cdf_times_are_not_the_numbers_of_another_type(self):
+        for convert, data_type in ((pycdfpp.to_tt2000, D.CDF_DOUBLE), (pycdfpp.to_tt2000, D.CDF_REAL8),
+                                   (pycdfpp.to_epoch, D.CDF_INT8), (pycdfpp.to_epoch16, D.CDF_DOUBLE)):
+            for store in (variable_values, attribute_entry):
+                with self.subTest(convert=convert.__name__, data_type=data_type, store=store.__name__):
+                    with self.assertRaises(ValueError):
+                        store(convert(np.array([T0])), data_type=data_type)
+
 
 class InferredTypes(unittest.TestCase):
     """Without a CDF type, pycdfpp picks one that holds every value, or raises."""

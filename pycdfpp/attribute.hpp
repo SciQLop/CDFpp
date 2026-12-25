@@ -228,12 +228,26 @@ data_t to_attr_data_entry(const std::string& values, CDF_Types data_type)
     }
 }
 
-// Text, complex numbers, objects and records would be stored as their raw bytes. CDF times are
-// records too, holding the number of their CDF type.
+// CDF times are records, holding the number of one numeric type.
+[[nodiscard]] inline bool holds_times_made_of(const py::array& values, CDF_Types data_type)
+{
+    switch (data_type)
+    {
+        case CDF_Types::CDF_INT8:
+            return holds<tt2000_t>(values);
+        case CDF_Types::CDF_DOUBLE:
+        case CDF_Types::CDF_REAL8:
+            return holds<epoch>(values);
+        default:
+            return false;
+    }
+}
+
+// Text, complex numbers, objects and other records would be stored as their raw bytes.
 inline void check_holds_numbers(const py::array& values, CDF_Types data_type)
 {
     if (std::string_view { "biuf" }.find(values.dtype().kind()) == std::string_view::npos
-        and not(holds<tt2000_t>(values) or holds<epoch>(values) or holds<epoch16>(values)))
+        and not holds_times_made_of(values, data_type))
         throw std::invalid_argument { fmt::format("{} values must be numbers, got dtype '{}'",
             cdf_type_str(data_type), std::string(py::str(values.dtype()))) };
 }
