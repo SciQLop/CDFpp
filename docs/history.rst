@@ -5,8 +5,8 @@ Changelog
 The full notes of each release are on
 `GitHub <https://github.com/SciQLop/CDFpp/releases>`_.
 
-Unreleased
-----------
+0.21.0 (2026-12-26)
+-------------------
 
 * ``pycdfpp.save`` only writes UTF-8 text, the only encoding CDF allows. Text that isn't UTF-8 is
   read as Latin-1 and converted, and a ``NotUtf8Warning`` lists it at every save. Such text was
